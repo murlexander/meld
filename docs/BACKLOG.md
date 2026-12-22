@@ -6,7 +6,7 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 
 - Session recovery: Meld saves the session by itself and reopens with it after quitting, a crash or a force quit. There are no documents and no prompts.
 - Restored pictures read their photographs when they are first used. A picture whose photograph is missing or changed stays, says why, and works again once the photograph is back.
-- Start Fresh clears the session, and Bring Back Last Session undoes it.
+- Start Fresh clears the session, and Bring Back Previous Session swaps the current and the previous one.
 
 ## 0.7, December 2026
 

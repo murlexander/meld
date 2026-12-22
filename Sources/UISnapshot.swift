@@ -79,7 +79,8 @@ enum UISnapshot {
             (studio, store) = open(); both("10-restored")
             let (second, copy) = open(); both("11-second-copy-start")
             second.setSourceFolder(source, scan: false); second.makeTrials(count: 12); wait { !second.makingTrials }
-            both("11-second-copy"); copy.release()
+            both("11-second-copy")
+            second.openTrial(second.trials[0].id); wait { !second.rendering }; both("11-second-copy-refine"); copy.release()
             store.release()
             // One photograph of the first pick is on an unplugged drive.
             let photo = studio.orderedTrials[0].art.layers.compactMap(\.sourcePath)[0], away = "/Volumes/Travel SSD/2026/\((photo as NSString).lastPathComponent)"

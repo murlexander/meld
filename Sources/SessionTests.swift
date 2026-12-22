@@ -219,7 +219,7 @@ enum SessionTests {
         let fm = FileManager.default, folder = root.appendingPathComponent("many", isDirectory: true), output = root.appendingPathComponent("export-many", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true); try fm.createDirectory(at: output, withIntermediateDirectories: true)
         let picture = Renderer.pattern(Layer(name: "Many", material: .stripes, frequency: 9), w: 2400, h: 1800)!
-        let png = try Renderer.normalizedPNG(picture, maximum: 2400)!
+        let png = Renderer.normalizedPNG(picture, maximum: 2400)!
         let picks = try (1...60).map { n -> Trial in
             let url = folder.appendingPathComponent("\(n).png"); try png.write(to: url)
             guard let stamp = SourceOrigin.Stamp(url) else { throw CocoaError(.fileReadUnknown) }

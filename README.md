@@ -19,9 +19,11 @@ Future updates may bring Meld and Louppe together in a broader archive for artwo
 
 A new set keeps your picks in their own rows and replaces the rest. The last source folder is remembered without scanning at startup.
 
-Meld saves the session by itself and reopens with it after you quit, or after a crash or force quit. Your picks return with their edits, numbers and rows, and so do the other previews. Meld reads the photos again when you first open, vary, copy or export a restored picture. If a photo is missing, changed or on a drive that isn't connected, the picture stays with a warning sign, and it works again once the original photo is back. **Start Fresh** in the File menu clears everything. **Bring Back Last Session** takes its place while Meld is empty and undoes it.
+Meld saves the session by itself and reopens with it after you quit, or after a crash or force quit. Your picks return with their edits, numbers and rows, and so do the newest 200 previews that you haven't picked. Meld reads the photos again when you first open, vary, copy or export a restored picture. If a photo is missing, changed or on a drive that isn't connected, the picture stays with a warning sign, and it works again once the original photo is back. If you moved your photos, choose their new folder.
 
-The saved session holds small previews and the file paths of your photos, never the photos themselves. It is in `~/Library/Application Support/studio.meld.draft` and takes about 2 MB for a set of 36.
+**Start Fresh** in the File menu clears everything and keeps the session as the previous one. **Bring Back Previous Session** swaps the two, so nothing is lost. If you start fresh again, the older session's picks go to a `Set aside` folder, described below.
+
+The saved session holds small previews and the file paths of your photos, never the photos themselves. It is in `~/Library/Application Support/studio.meld.draft` and takes about 2 MB for a set of 36. Next to it, folders named `Set aside` with a date hold older sessions with picks, and sessions that Meld couldn't read. Meld never deletes these folders. To open one, quit Meld, move the `Session` folder somewhere else and put the `Set aside` folder in its place, renamed `Session`.
 
 The previews are the main workspace. Layer and detailed canvas controls are available under **More controls** when needed. Compare with the generated original or reset a preview. Undo and redo apply to its adjustments.
 
