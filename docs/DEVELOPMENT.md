@@ -103,7 +103,7 @@ Settings missing from a card take their defaults, so older cards keep opening af
 
 `CommandOutput.swift` writes each file in a hidden `.meld-unfinished` folder inside the output folder, then moves it into place without replacing anything. `set.json` is updated after every picture and says `unfinished` until the end. After a kill, that hidden folder may stay. The contact sheet is not the one of the app's exports: its numbers are larger, and it stays within 1560 pixels so that an agent sees it at full size.
 
-A set of 36 previews from sixteen camera JPEGs takes about 3 seconds, with a peak memory footprint of about 475 MB.
+A set of 36 previews from sixteen camera JPEGs takes 2 to 3 seconds, with a peak memory footprint of 475 to 660 MB.
 
 ## Build
 

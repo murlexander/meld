@@ -166,7 +166,7 @@ enum CommandTool {
         studio.makeTrials(count: count)
         output.write(from: studio, count: count, seed: seed) { studio.trials }
         output.report.problems += studio.unreadablePhotos.map { .init(file: $0.path, why: "It couldn’t be opened, so other photographs were used. macOS may not support this file.") }
-        try output.finish(or: studio.error)
+        try output.finish(or: !studio.trials.isEmpty ? "" : "None of the photographs that Meld tried could be opened. macOS may not support them, so try JPEG or TIFF copies.")
     }
 
     private static func vary(_ options: Options) throws -> Never {
@@ -184,7 +184,7 @@ enum CommandTool {
         guard let base = studio.trials.first else { throw Failure(message: stop.cancelled ? "Stopped before the first picture." : card.unavailable) }
         studio.makeVariations(of: base.id, count: count, focus: VariationFocus(rawValue: only) ?? .everything)
         output.write(from: studio, count: count, seed: seed) { studio.trials.filter { $0.id != base.id } }
-        try output.finish(or: studio.error)
+        try output.finish(or: studio.trials.count > 1 ? "" : "The variations couldn’t be rendered. Try another seed.")
     }
 
     private static func adjust(_ options: Options) throws -> Never {

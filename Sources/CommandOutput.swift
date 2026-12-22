@@ -172,22 +172,25 @@ final class CommandOutput {
     }
 
     /// Writes the contact sheet and the final `set.json`, prints the answer and ends the process.
-    /// `reason` explains why there is no picture at all.
-    func finish(or reason: String? = nil) throws -> Never {
+    /// `reason` explains why there is no picture at all, besides `problems`.
+    func finish(or reason: String = "") throws -> Never {
         let interrupted = CommandTool.stop.cancelled
         guard !report.pictures.isEmpty else {
             // Nothing was made, so nothing stays.
             if prepared { try? FileManager.default.removeItem(at: staging) }
             if created { rmdir(folder.path) } // Only ever removes an empty folder.
-            throw CommandTool.Failure(message: interrupted ? "Stopped before the first picture." : reason ?? report.problems.map(\.why).joined(separator: " "))
+            throw CommandTool.Failure(message: interrupted ? "Stopped before the first picture." : ([reason] + report.problems.map(\.why)).filter { !$0.isEmpty }.joined(separator: " "))
         }
         if let sheet = Self.sheet(cells) {
             let file = staging.appendingPathComponent("contact-sheet.png")
-            try TrialExporter.save(sheet, to: file); try publish(file)
-            report.contactSheet = file.lastPathComponent
+            do { try TrialExporter.save(sheet, to: file); try publish(file); report.contactSheet = file.lastPathComponent }
+            catch { report.problems.append(Problem(file: file.lastPathComponent, why: error.localizedDescription)) }
         }
         report.status = interrupted ? .unfinished : report.problems.isEmpty ? .done : .partial
-        try saveSet()
+        do { try saveSet() } catch { // The last one still lists every picture, as unfinished.
+            report.problems.append(Problem(file: "set.json", why: error.localizedDescription))
+            if report.status == .done { report.status = .partial }
+        }
         try? FileManager.default.removeItem(at: staging)
         for problem in report.problems { CommandTool.say("\(problem.file): \(problem.why)") }
         CommandTool.say("\(interrupted ? "Stopped. " : "")\(counted(report.pictures.count, "picture")) in \(folder.path)")

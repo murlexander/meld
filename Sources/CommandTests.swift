@@ -202,6 +202,10 @@ enum CommandTests {
             }
         }
         check(!fm.fileExists(atPath: path("x").path), "wrong use creates nothing")
+        let hopeless = path("hopeless"); try fm.createDirectory(at: hopeless, withIntermediateDirectories: true)
+        try Data("not a photograph".utf8).write(to: hopeless.appendingPathComponent("Broken.jpg"))
+        let unreadable = try meld("make", "hopeless", "--out", "x")
+        check(unreadable.code == 1 && unreadable.error.contains("could be opened") && !fm.fileExists(atPath: path("x").path), "a folder of files that can't be opened is explained")
         let notARecipe = try meld("info", "photos/Photo 0.png"), empty = try meld("make", "home", "--out", "x")
         check(notARecipe.code == 1 && empty.code == 1 && empty.error.contains("no photographs") && !fm.fileExists(atPath: path("x").path), "a file that isn't a recipe and a folder without photographs are explained")
 
