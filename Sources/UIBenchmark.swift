@@ -61,6 +61,27 @@ enum UIBenchmark {
         wait { !studio.rendering }
         measure("next preview", repeats: 6, settle: 0.05) { _ in studio.openAdjacentTrial(1); wait { !studio.rendering } }
         measure("back to previews", settle: 0.3) { _ in studio.showTrials() }
+        // A launch with a saved session: reading it and laying out the first window.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("meld-ui-benchmark-\(UUID().uuidString.prefix(6))")
+        for (name, count) in [("nothing saved", 0), ("36 previews saved", 36), ("204 previews saved", 204)] {
+            let store = SessionStore(home.appendingPathComponent(name))
+            if count > 0 {
+                var contents = SessionStore.Contents(groups: [TrialGroup(id: 1, title: "Set 1")])
+                contents.trials = (1...count).map { let source = studio.trials[$0 % studio.trials.count]; var trial = Trial(number: $0, style: source.generated, art: source.original, thumbnail: source.thumbnail); trial.group = 1; return trial }
+                contents.picks = Set(contents.trials.map(\.id))
+                store.save(contents) { _ in }; store.finish()
+            }
+            store.release()
+            let start = Date(); var restored: Studio?
+            measure("launch with \(name)", settle: 0.2) { _ in
+                restored = Studio(restoreSource: false, starter: false, session: SessionStore(home.appendingPathComponent(name)))
+                let host = NSHostingView(rootView: StudioView(studio: restored!))
+                host.sceneBridgingOptions = [.toolbars, .title]
+                window.contentView = host; window.displayIfNeeded()
+                print(String(format: "  first layout after %.0f ms", Date().timeIntervalSince(start) * 1000))
+            }
+        }
+        try? FileManager.default.removeItem(at: home)
         window.close()
         exit(0)
     }
