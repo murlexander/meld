@@ -227,7 +227,7 @@ enum SelfTest {
             let pickedFiles = Set(picked.compactMap(\.sourcePath))
             check((2...3).contains(pickedFiles.count) && picked.allSatisfy { $0.image != nil && $0.sourcePath != nil }, "Surprise me loads random source images")
             check(picked.count - pickedFiles.count <= 1, "a composition selects distinct files; only an echo stage repeats one")
-            check(mixed.layers.contains { $0.material != .image }, "source compositions include a pattern")
+            check(mixed.layers.contains { $0.material != .image } || mixed.structure.active, "source compositions include a pattern or a structure")
             check(renderer.render(mixed, longEdge: 320) != nil, "folder composition renders")
             library.undo(); check(library.art == originalArt, "undo restores the canvas before folder surprise")
             library.redo(); check(library.art == mixed, "redo restores folder composition")
@@ -286,6 +286,7 @@ enum SelfTest {
             try PerformanceTests.run(output: output)
             try PipelineTests.run(output: output)
             try FeatureTests.run(output: output)
+            try StructureTests.run()
             try RecipeTests.run(output: output)
             try LargeExportTests.run(output: output)
             let c = Renderer.canvas(w: 1024, h: 1024)!

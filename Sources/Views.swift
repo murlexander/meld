@@ -350,8 +350,9 @@ struct RefinementView: View {
                     ColorPicker("Canvas colour", selection: Binding(get: { studio.art.background.color }, set: { v in studio.change("background") { $0.background = Ink(v) } }), supportsOpacity: false)
             }
             Divider()
+            structureControls
             effectControls
-            Button("Reset adjustments") { studio.change("reset-warp") { $0.warp = Warp(); $0.effects = Effects() } }.modifier(StudioButtons()).controlSize(.large)
+            Button("Reset adjustments") { studio.change("reset-warp") { $0.warp = Warp(); $0.effects = Effects(); $0.structure = Structure() } }.modifier(StudioButtons()).controlSize(.large)
         }
     }
     /// Where an image layer shows. The radial centre is shown, not edited.
@@ -377,6 +378,40 @@ struct RefinementView: View {
             dial("Softness", value: layerValue(\.maskSoftness, "mask-softness"), range: 0.01...0.5, defaultValue: 0.2, format: .percent)
             Text("Centre \(Int(layer.maskX * 100))% across, \(Int(layer.maskY * 100))% down").font(.caption).foregroundStyle(.secondary)
         }
+    }
+    /// Halftone, slits or mosaic. Sizes read as a count across the long edge.
+    @ViewBuilder var structureControls: some View {
+        let structure = studio.art.structure
+        Picker("Structure", selection: Binding(get: { studio.art.structure.kind }, set: { kind in
+            let palette = studio.palette
+            studio.change("structure") { if $0.structure.kind != kind { $0.structure = .starting(kind, palette: palette) } }
+        })) { ForEach(StructureKind.allCases, id: \.self) { Text($0.label).tag($0) } }
+        if structure.kind != .none {
+            dial(structure.kind == .slits ? "Strips across" : "Cells across",
+                 value: Binding(get: { 1 / max(0.001, studio.art.structure.cell) }, set: { v in studio.change("structure-cell") { $0.structure.cell = 1 / v } }),
+                 range: 10...80, defaultValue: 1 / Structure.starting(structure.kind, palette: []).cell, format: .number)
+        }
+        switch structure.kind {
+        case .none: EmptyView()
+        case .halftone:
+            Toggle("Lines instead of dots", isOn: Binding(get: { studio.art.structure.lines }, set: { v in studio.change("structure-lines") { $0.structure.lines = v } }))
+            dial("Structure strength", value: structureValue(\.amount, "structure-amount"), range: 0...1, defaultValue: 0.8, format: .percent)
+        case .slits:
+            dial("Reach", value: structureValue(\.reach, "structure-reach"), range: 0...0.5, defaultValue: 0.25, format: .percent)
+        case .mosaic:
+            dial("Cell width", value: structureValue(\.squeeze, "structure-squeeze"), range: 0.2...1, defaultValue: 0.6, format: .percent)
+        }
+        if structure.kind != .none {
+            dial("Structure angle", value: structureValue(\.angle, "structure-angle"), range: -90...90,
+                 defaultValue: Structure.starting(structure.kind, palette: []).angle, format: .degrees)
+        }
+        if structure.kind == .halftone && structure.inks.count == 2 {
+            ForEach(Array(["Ink", "Paper"].enumerated()), id: \.element) { i, name in
+                ColorPicker(name, selection: Binding(get: { studio.art.structure.inks.count == 2 ? studio.art.structure.inks[i].color : .clear },
+                                                     set: { v in studio.change("structure-ink-\(i)") { if $0.structure.inks.count == 2 { $0.structure.inks[i] = Ink(v) } } }), supportsOpacity: false)
+            }
+        }
+        Divider()
     }
     /// Whole-image stages: mirror, colour treatment, blur and grain. Gradient colours are shown, not edited.
     @ViewBuilder var effectControls: some View {
@@ -439,6 +474,9 @@ struct RefinementView: View {
     }
     func effectValue(_ path: WritableKeyPath<Effects, Double>, _ key: String) -> Binding<Double> {
         Binding(get: { studio.art.effects[keyPath: path] }, set: { value in studio.change(key) { $0.effects[keyPath: path] = value } })
+    }
+    func structureValue(_ path: WritableKeyPath<Structure, Double>, _ key: String) -> Binding<Double> {
+        Binding(get: { studio.art.structure[keyPath: path] }, set: { value in studio.change(key) { $0.structure[keyPath: path] = value } })
     }
     func warpValue(_ path: WritableKeyPath<Warp, Double>, _ key: String) -> Binding<Double> {
         Binding(get: { studio.art.warp[keyPath: path] }, set: { value in studio.change(key) { $0.warp[keyPath: path] = value } })

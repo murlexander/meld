@@ -7,6 +7,8 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 - Recipe cards: each exported PNG has a JSON file beside it, and Open Recipe turns cards back into editable picks.
 - Exports at 4800 pixels that read the original photographs again, and say when they enlarge them.
 - Variation focus: a row of 12 that varies only the composition, the colour or the pattern.
+- Three new styles: Halftone, Slits and Mosaic. Each set of 36 has two of each beside six of every earlier style, and any preview can get one of these structures under More controls.
+- The gradient map family from the earlier plan was dropped. A gradient map is already a stage in about a quarter of ordinary previews, in every style, so a family of its own would look like existing previews. Halftone gives the flat two-colour look it was meant for.
 
 ## 0.6, October 2026
 
@@ -17,15 +19,10 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 - Copy Image and drag-out at 2400 pixels; grid thumbnail sizes (⌘+ / ⌘−).
 - About 2.7× faster generation and export through parallel decoding, rendering and PNG encoding, at a lower memory peak.
 
-## Next
-
-1. **New styles.** Halftone, gradient map, slit-scan and mosaic families, each tested for distinct output like the existing six.
-
 ## Decisions for Alex
 
 - **Session recovery.** Meld is export-only by design, with no save prompt. Automatic recovery of the last session, with no documents and no prompt, would remove the main remaining way to lose picks. Worth doing?
 - **Louppe bridge.** Use Louppe's Yes items as Meld material, and send Meld exports back into the Louppe archive. This is the "broader archive" direction in the README; it needs a shared file convention before code.
-
 - **Original photographs for 2400-pixel exports.** A 2400-pixel export uses the working copies, at a median of 0.27 photograph pixels per exported pixel. Reading 40-megapixel originals again would raise that to 0.87, about three times the detail. It would also take about a second per picture instead of 0.1, need the photographs to still be in place, and make exports sharper than the 100% view. Worth it?
 
 ## Not planned

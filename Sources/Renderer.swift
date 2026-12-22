@@ -81,6 +81,7 @@ final class Renderer {
             if abs(warp.bulge) > 0.001 {
                 composite = composite.clampedToExtent().applyingFilter("CIBumpDistortion", parameters: [kCIInputCenterKey: center, kCIInputRadiusKey: Double(longEdge) * 0.55, kCIInputScaleKey: warp.bulge]).cropped(to: rect)
             }
+            composite = Self.rebuild(art.structure, composite, rect: rect, centre: center)
             if warp.pixel > 0.002 {
                 func blocks(_ image: CIImage, _ edge: Double, _ center: CIVector) -> CIImage {
                     image.clampedToExtent().applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: max(1, warp.pixel * edge * 0.12), kCIInputCenterKey: center])
@@ -98,6 +99,8 @@ final class Renderer {
                 }
             }
             composite = Self.effects(art.effects, on: composite, rect: rect, focus: center)
+            guard let printed = halftone(art.structure, composite, rect: rect, centre: center) else { return nil }
+            composite = printed
             composite = composite.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: warp.saturation, kCIInputContrastKey: warp.contrast]).cropped(to: rect)
             if art.effects.grain > 0.001 { composite = Self.grain(art.effects, over: composite, rect: rect) }
         }
@@ -165,7 +168,7 @@ final class Renderer {
             return vec4(clamp(s.rgb * (pow(q, 2.2) / l), 0.0, 1.0), s.a);
         }
         """)!
-    private static func linear(_ ink: Ink) -> CIVector {
+    static func linear(_ ink: Ink) -> CIVector {
         func f(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         return CIVector(x: f(ink.r), y: f(ink.g), z: f(ink.b), w: 1)
     }

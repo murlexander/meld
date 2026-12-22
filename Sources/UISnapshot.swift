@@ -103,6 +103,12 @@ enum UISnapshot {
         snap("9a-more-controls-canvas")
         if let masked = staged.art.layers.first(where: { $0.mask != .none }) { studio.selected = masked.id }
         snap("9b-more-controls-layer")
+        for kind in [StructureKind.halftone, .slits, .mosaic] {
+            guard let trial = studio.orderedTrials.first(where: { $0.art.structure.kind == kind }) else { continue }
+            studio.openTrial(trial.id); wait { !studio.rendering }
+            snap("9c-structure-\(kind.rawValue)")
+            if kind == .halftone { snap("9c-structure-halftone-dark", appearance: .darkAqua) }
+        }
         studio.showTrials(); RefinementView.startsDetailed = false
         window.setFrame(regularFrame, display: false)
         studio.chooseMaterial()

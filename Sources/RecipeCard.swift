@@ -31,6 +31,8 @@ struct RecipeCard: Codable {
     }
     struct Art: Codable {
         var aspect: String, background: Ink, warp: Warp, effects: Effects, layers: [PlacedLayer]
+        /// Missing from cards written before structures existed.
+        var structure: Structure?
     }
 
     var format = currentFormat
@@ -56,7 +58,8 @@ struct RecipeCard: Codable {
             if !origins.contains(origin) { origins.append(origin) }
             return PlacedLayer(source: origins.firstIndex(of: origin), settings: layer)
         }
-        self.art = Art(aspect: art.aspect, background: art.background, warp: art.warp, effects: art.effects, layers: layers)
+        self.art = Art(aspect: art.aspect, background: art.background, warp: art.warp, effects: art.effects, layers: layers,
+                       structure: art.structure)
         sources = origins.map {
             Source(path: $0.path, bytes: $0.bytes, sha256: hashes[$0], width: $0.nativeWidth, height: $0.nativeHeight,
                    workingMaximum: $0.workingMaximum, development: $0.development)
@@ -137,6 +140,7 @@ final class RecipeReader {
         let materials = try card.sources.map(material)
         var art = Artwork()
         art.aspect = card.art.aspect; art.background = card.art.background; art.warp = card.art.warp; art.effects = card.art.effects
+        art.structure = card.art.structure ?? Structure()
         art.layers = try card.art.layers.map { placed in
             var layer = placed.settings
             guard layer.material == .image else { return layer }

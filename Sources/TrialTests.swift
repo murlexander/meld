@@ -35,11 +35,11 @@ enum TrialTests {
         check(studio.error == nil && studio.trials.count == 36, "a folder creates 36 reviewable previews despite a corrupt RAW")
         check(studio.art == art && studio.selected == selection && studio.revision == revision,
               "making a batch leaves the working canvas, selection and undo history intact")
-        check(CompositionStyle.allCases.allSatisfy { style in (7...8).contains(studio.trials.filter { $0.style == style }.count) },
-              "36 previews explore every composition style evenly")
+        check(CompositionStyle.allCases.allSatisfy { style in studio.trials.filter { $0.style == style }.count == (CompositionStyle.core.contains(style) ? 6 : 2) },
+              "36 previews hold six of each core style and two of each structured style")
         let ordered = studio.trials.sorted { $0.number < $1.number }.map(\.style)
-        check(stride(from: 0, to: 36, by: 6).allSatisfy { Set(ordered[$0..<$0 + 6]).count == CompositionStyle.allCases.count },
-              "every group of six previews explores all styles")
+        check(stride(from: 0, to: 36, by: 6).allSatisfy { Set(ordered[$0..<$0 + 6]).count == 6 && Set(ordered[$0..<$0 + 6]).isSuperset(of: CompositionStyle.core) },
+              "every group of six previews has all five core styles and one structured style")
         check(Set(studio.trials.map { hash($0.thumbnail) }).count == 36, "all 36 generated previews differ")
         check(studio.trials.allSatisfy { $0.art.aspect == "Portrait" && $0.thumbnail.width == 384 && $0.thumbnail.height == 480 },
               "trial thumbnails preserve the chosen canvas shape")
@@ -329,7 +329,8 @@ enum TrialTests {
               "generated zoom stays within what a 2400-pixel source supports unless coverage needs more")
         check(!CompositionStyle.allCases.contains { ["Collage", "Weave"].contains($0.rawValue) },
               "no style places shrunken photos over a ground or covers them with a bold pattern")
-        check(CompositionStyle.allCases.allSatisfy { style in TrialGenerator.styles(count: 600, seed: 9).filter { $0 == style }.count == 120 },
+        let long = TrialGenerator.styles(count: 600, seed: 9)
+        check(CompositionStyle.allCases.allSatisfy { style in (CompositionStyle.core.contains(style) ? 100...100 : 33...34).contains(long.filter { $0 == style }.count) },
               "long style sequences stay balanced")
 
         let renderer = Renderer()

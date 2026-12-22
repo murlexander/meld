@@ -48,13 +48,20 @@ extension Artwork {
             art.warp.twist = other.warp.twist; art.warp.bulge = other.warp.bulge
             art.warp.centerX = other.warp.centerX; art.warp.centerY = other.warp.centerY
             art.effects.symmetry = other.effects.symmetry; art.effects.splitX = other.effects.splitX; art.effects.splitY = other.effects.splitY
+            if structure.kind == .slits {
+                art.structure.reach = other.structure.reach; art.structure.waves = other.structure.waves; art.structure.squeeze = other.structure.squeeze
+            }
         case .colour:
             art.warp.saturation = other.warp.saturation
             art.effects.colour = other.effects.colour; art.effects.colourMix = other.effects.colourMix; art.effects.colours = other.effects.colours
             art.effects.levels = other.effects.levels; art.effects.hue = other.effects.hue
+            art.structure.inks = other.structure.inks
         case .pattern:
             art.warp.pixel = other.warp.pixel
             art.effects.grain = other.effects.grain; art.effects.grainBlend = other.effects.grainBlend
+            art.structure.cell = other.structure.cell; art.structure.angle = other.structure.angle
+            art.structure.amount = other.structure.amount; art.structure.lines = other.structure.lines
+            if structure.kind == .mosaic { art.structure.squeeze = other.structure.squeeze }
         }
         return art
     }
@@ -79,7 +86,13 @@ extension TrialGenerator {
         case .pattern:
             art = base.taking(.pattern, from: vary(base, materials: materials, seed: seed, amount: amount))
             let colours = materials.first { material in base.layers.contains { $0.image === material.layer.image } }?.colours ?? SourcePalette.colours(nil)
-            if !art.layers.contains(where: { $0.material != .image }) {
+            if art.structure.active {
+                // The structure is this picture's pattern, so the row steps through its sizes and turns.
+                art.structure.cell = min(Structure.cells.upperBound, max(Structure.cells.lowerBound, base.structure.cell * random.value([0.5...0.6, 0.8...1, 1.4...1.7][range])))
+                art.structure.angle = wrap(base.structure.angle + Double(choice) * 45 + random.value(-5...5), 90)
+                if art.structure.kind == .halftone { art.structure.lines = choice % 2 == 1; art.structure.amount = random.value(0.55...0.95) }
+                if art.structure.kind == .mosaic { art.structure.squeeze = random.value([0.3...0.45, 0.5...0.65, 0.75...0.95][(range + choice) % 3]) }
+            } else if !art.layers.contains(where: { $0.material != .image }) {
                 art.layers.append(Layer(name: "", material: .noise, scale: 1.5))
             }
             if range == 2 { art.effects.grain = random.value(0.1...0.2) }
@@ -125,6 +138,10 @@ extension TrialGenerator {
             if treatment == .hue { next.effects.hue = random.value(turns[pick % turns.count]) }
             for i in next.layers.indices where next.layers[i].material != .image {
                 next.layers[i].ink = random.pick(palette); next.layers[i].paper = palette.last!.mixed(with: Ink(0.98, 0.96, 0.91), amount: 0.5)
+            }
+            if base.structure.kind == .halftone {
+                let turn = choice + range * 4
+                next.structure.inks = Structure.inks(all[turn % all.count], rank: turn / all.count)
             }
             art = next
             if withinBudget(next) { break }

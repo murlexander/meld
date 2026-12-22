@@ -171,6 +171,7 @@ struct Artwork: Equatable {
     var layers: [Layer] = [] // bottom to top
     var warp = Warp()
     var effects = Effects()
+    var structure = Structure()
     var aspect = "Square"
     var background = Ink(0.92, 0.9, 0.85)
     var ratio: Double { aspect == "Portrait" ? 0.8 : aspect == "Landscape" ? 1.4 : 1 }
