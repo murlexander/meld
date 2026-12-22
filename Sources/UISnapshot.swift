@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// `Meld --ui-snapshot <output> <source folder>` renders the real interface in an offscreen
-/// window, without activating the app or moving focus, and writes one PNG per stage.
+/// `Meld --ui-snapshot <output> <source folder>` photographs the real interface in a window behind
+/// all others, without activating the app or moving focus, and writes one PNG per stage.
 @MainActor
 enum UISnapshot {
     static func run() {
@@ -40,20 +40,29 @@ enum UISnapshot {
         func snap(_ name: String, appearance: NSAppearance.Name = .aqua, settle: TimeInterval = 0.6) {
             app.appearance = NSAppearance(named: appearance); window.appearance = app.appearance
             pump(settle)
-            capture(window.contentView!.superview ?? window.contentView!, name)
+            photograph(window, name)
         }
         func both(_ name: String) { snap(name); snap("\(name)-dark", appearance: .darkAqua) }
-        func capture(_ view: NSView, _ name: String, opaque: Bool = false) {
+        /// What the window server shows for a window, wherever the window is.
+        func photograph(_ window: NSWindow, _ name: String) {
+            let url = output.appendingPathComponent("\(name).png"), camera = Process()
+            camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            camera.arguments = ["-x", "-o", "-l\(window.windowNumber)", url.path]
+            try? FileManager.default.removeItem(at: url) // An old picture must not pass for a new one.
+            do { try camera.run() } catch { fputs("screencapture didn’t start: \(error.localizedDescription)\n", stderr); exit(1) }
+            while camera.isRunning { pump(0.02) }
+            guard camera.terminationStatus == 0, FileManager.default.fileExists(atPath: url.path) else {
+                fputs("screencapture couldn’t photograph the window for \(url.lastPathComponent). Allow Screen Recording for the app that runs this command.\n", stderr); exit(1)
+            }
+            print("wrote \(url.lastPathComponent) \(Int(window.frame.width))×\(Int(window.frame.height))")
+        }
+        /// Draws a view that is only part of a system panel.
+        func draw(_ view: NSView, _ name: String) {
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: rep)
-            if opaque {
-                NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-                view.effectiveAppearance.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.setFill(); view.bounds.fill(using: .destinationOver) }
-                NSGraphicsContext.restoreGraphicsState()
-            }
             let url = output.appendingPathComponent("\(name).png")
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
-            print("wrote \(url.lastPathComponent) \(Int(window.frame.width))×\(Int(window.frame.height))")
+            print("wrote \(url.lastPathComponent)")
         }
         /// Session recovery, with a session folder of its own. The photo paths are changed in the saved
         /// file to a drive that isn't connected, so no photograph is moved.
@@ -89,9 +98,9 @@ enum UISnapshot {
             studio.openTrial(studio.orderedTrials[0].id); wait { studio.error != nil }
             pump(1)
             for (name, appearance) in [("12-missing-photo-message", NSAppearance.Name.aqua), ("12-missing-photo-message-dark", .darkAqua)] {
-                guard let sheet = window.attachedSheet, let view = sheet.contentView else { print("no message window"); break }
+                guard let sheet = window.attachedSheet else { print("no message window"); break }
                 window.appearance = NSAppearance(named: appearance); sheet.appearance = window.appearance; pump(0.6)
-                capture(view.superview ?? view, name, opaque: true)
+                photograph(window, name) // With the sheet attached to it.
             }
             studio.error = nil; pump(0.6)
             both("12-missing-photo")
@@ -137,7 +146,7 @@ enum UISnapshot {
             let panel = NSWindow(contentRect: CGRect(origin: CGPoint(x: -30000, y: -30000), size: picker.frame.size), styleMask: [.titled], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false
             panel.appearance = NSAppearance(named: appearance); panel.contentView = picker; panel.orderBack(nil)
-            pump(0.2); capture(picker.superview ?? picker, name); panel.close()
+            pump(0.2); draw(picker.superview ?? picker, name); panel.close()
         }
         studio.openTrial(studio.orderedTrials[0].id); wait { !studio.rendering }
         both("3f-export-status-refine")
