@@ -106,6 +106,11 @@ enum RecipeTests {
         other.openRecipes(cards); wait { !other.makingTrials }
         check(other.error == nil && other.trials.count == 3 && other.groups.map(\.title) == ["Recipes"]
               && other.favouriteTrials == Set(other.trials.map(\.id)) && other.stage == .previews, "recipes open in a new session as a row of picks")
+        let dropped = session()
+        dropped.importImages(cards); wait { !dropped.makingTrials && !dropped.importing }
+        check(dropped.error == nil && dropped.trials.count == 3 && dropped.groups.map(\.title) == ["Recipes"], "recipes dropped on the window open as recipes, together in one row")
+        dropped.importImages([cards[0], photos[0]]); wait { !dropped.makingTrials && !dropped.importing }
+        check(dropped.error?.contains("Only the recipes") == true && dropped.trials.count == 4, "a photo dropped with a recipe is named as left out")
         let byTitle = chosen.sorted { "\($0.title).recipe.json" < "\($1.title).recipe.json" }
         check(zip(other.trials, byTitle).allSatisfy { $0.style == $1.style && sameRecipe($0.art, $1.art) && $0.original == $0.art },
               "a reopened recipe has its adjustments and starts as its own original")

@@ -128,10 +128,13 @@ enum SelfTest {
             check(actions.art.layers == afterRemoval, "one undo reverses one remove command")
             actions.undo()
             check(actions.art.layers == beforeDuplicate, "removal restores all layer data on undo")
-            for name in ["Flow", "Vortex", "Blocks"] {
+            for name in ["Flow", "Vortex", "Blocks", "Halftone", "Slits", "Mosaic"] {
                 let beforePreset = actions.art
-                actions.preset(name)
-                check(actions.art != beforePreset, "\(name) preset changes the canvas")
+                // Over another structure, so a leftover would show.
+                actions.preset(name == "Mosaic" ? "Slits" : "Mosaic"); actions.preset(name)
+                let structure = actions.art.structure
+                check(actions.art != beforePreset && (structure.active ? structure.kind.label == name : ["Flow", "Vortex", "Blocks"].contains(name)), "\(name) preset changes the canvas and replaces any structure")
+                actions.undo()
                 actions.undo()
                 check(actions.art == beforePreset, "\(name) preset is undoable")
             }

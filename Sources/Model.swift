@@ -430,6 +430,12 @@ struct Artwork: Equatable {
             error = "Meld project files are no longer supported. Add images or textures instead."
             return
         }
+        let recipes = urls.filter { $0.lastPathComponent.lowercased().hasSuffix(".recipe.json") }
+        guard recipes.isEmpty else {
+            openRecipes(recipes)
+            if recipes.count < urls.count { error = "Only the recipes were opened. Add photos on their own." }
+            return
+        }
         pendingImports += 1; importing = true; status = "Loading images…"
         materialsQueue.async { [weak self] in
             guard let self else { return }
@@ -630,8 +636,9 @@ struct Artwork: Equatable {
         }
     }
     func preset(_ name: String) {
+        let kind = StructureKind(rawValue: name.lowercased()) ?? .none, palette = palette
         change("preset-\(name)") { a in
-            a.warp = Warp()
+            a.warp = Warp(); a.structure = kind == .none ? Structure() : .starting(kind, palette: palette)
             switch name {
             case "Flow": a.warp.wave = 0.32; a.warp.wavelength = 3.2; a.warp.twist = 0.7
             case "Vortex": a.warp.twist = 2.4; a.warp.bulge = 0.35
@@ -727,7 +734,7 @@ struct Artwork: Equatable {
                     guard self.trialJob === task, !task.cancelled else { return }
                     self.makingTrials = false; self.sourceCount = scan.urls.count
                     self.sourceMessage = "\(scan.urls.count) image files, including RAW"
-                    self.trialMessage = "\(produced) previews · \(loadedCount) source images"
+                    self.trialMessage = "\(counted(produced, "preview")) · \(counted(loadedCount, "source image"))"
                     if skipped > 0 { self.trialMessage += " · \(skipped) unreadable skipped" }
                     if scan.unreadableFolders > 0 { self.trialMessage += " · Some folders unavailable" }
                     if produced == 0 { self.error = "The previews couldn’t render. Your previous previews are unchanged." }
@@ -745,7 +752,7 @@ struct Artwork: Equatable {
     func cancelTrials() {
         guard makingTrials else { return }
         trialJob.cancel(); makingTrials = false
-        trialMessage = trialProgress > 0 ? "Stopped at \(trialProgress) previews" : "Generation stopped"
+        trialMessage = trialProgress > 0 ? "Stopped at \(counted(trialProgress, "preview"))" : "Generation stopped"
     }
     private func keepOnlyPicks() {
         trials.removeAll { !favouriteTrials.contains($0.id) }
@@ -860,7 +867,7 @@ struct Artwork: Equatable {
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
                 self.makingTrials = false
-                self.trialMessage = "\(produced) \(focus == .everything ? "" : focus.rawValue + " ")variations of \(base.title)"
+                self.trialMessage = "\(counted(produced, (focus == .everything ? "" : focus.rawValue + " ") + "variation")) of \(base.title)"
                 if produced == 0 { self.error = "The variations couldn’t render. Your previews are unchanged." }
                 self.status = self.trialMessage
             }
@@ -913,11 +920,11 @@ struct Artwork: Equatable {
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
                 self.makingTrials = false
-                self.trialMessage = "Opened \(opened) recipe\(opened == 1 ? "" : "s")"
+                self.trialMessage = "Opened \(counted(opened, "recipe"))"
                 if differs { self.trialMessage += " · made on another version, may look slightly different" }
                 self.status = self.trialMessage
                 if !problems.isEmpty {
-                    self.error = "Couldn’t open \(problems.count) of \(urls.count) recipe\(urls.count == 1 ? "" : "s").\n" + problems.prefix(3).joined(separator: "\n")
+                    self.error = "Couldn’t open \(problems.count) of \(counted(urls.count, "recipe")).\n" + problems.prefix(3).joined(separator: "\n")
                 }
                 if self.trials.isEmpty { self.stage = .material }
             }

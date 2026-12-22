@@ -109,6 +109,8 @@ enum UISnapshot {
             snap("9c-structure-\(kind.rawValue)")
             if kind == .halftone { snap("9c-structure-halftone-dark", appearance: .darkAqua) }
         }
+        window.setContentSize(CGSize(width: 1050, height: 700))
+        snap("9d-more-controls-minimum")
         studio.showTrials(); RefinementView.startsDetailed = false
         window.setFrame(regularFrame, display: false)
         studio.chooseMaterial()

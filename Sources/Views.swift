@@ -101,7 +101,7 @@ struct RefinementView: View {
                              defaultValue: studio.activeTrial?.original.warp.contrast ?? 1, format: .percent)
                         HStack(spacing: 8) {
                             Button("Reset preview") { studio.resetActiveTrial() }
-                            Menu("Variations") { FocusButtons(studio: studio, id: studio.activeTrialID) } primaryAction: {
+                            Menu("Variations") { FocusButtons(studio: studio, id: studio.activeTrialID, shortcuts: true) } primaryAction: {
                                 if let id = studio.activeTrialID { studio.makeVariations(of: id) }
                             }.fixedSize()
                                 .help("Make 12 variations of this preview, including your adjustments. The arrow varies only composition, colour or pattern.")
@@ -260,17 +260,17 @@ struct RefinementView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTarget) { providers in
+            // Files dropped together are opened together: several recipes make one row.
+            let waiting = DispatchGroup(); var urls: [URL] = []
             for provider in providers {
+                waiting.enter()
                 provider.loadItem(forTypeIdentifier: "public.file-url", options: nil) { item, _ in
-                    let url: URL?
-                    if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
-                    else { url = item as? URL }
-                    guard let url else { return }
-                    DispatchQueue.main.async {
-                        studio.importImages([url])
-                    }
+                    let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? item as? URL
+                    DispatchQueue.main.async { if let url { urls.append(url) }; waiting.leave() }
                 }
-            }; return true
+            }
+            waiting.notify(queue: .main) { studio.importImages(urls) }
+            return true
         }
     }
     @ViewBuilder var layerControls: some View {
@@ -327,14 +327,19 @@ struct RefinementView: View {
             Picker("Shape", selection: Binding(get: { studio.art.aspect }, set: { value in studio.change("aspect") { $0.aspect = value } })) {
                 Text("Square").tag("Square"); Text("Portrait").tag("Portrait"); Text("Landscape").tag("Landscape")
             }
-            HStack(spacing: 6) {
-                ForEach(["Flow", "Vortex", "Blocks"], id: \.self) { name in
-                    Button { studio.preset(name) } label: {
-                        Text(name).frame(maxWidth: .infinity, minHeight: 24)
+            VStack(spacing: 6) {
+                ForEach([["Flow", "Vortex", "Blocks"], ["Halftone", "Slits", "Mosaic"]], id: \.self) { row in
+                    HStack(spacing: 6) {
+                        ForEach(row, id: \.self) { name in
+                            Button { studio.preset(name) } label: {
+                                Text(name).frame(maxWidth: .infinity, minHeight: 24)
+                            }
+                        }
                     }
                 }
             }.modifier(StudioButtons()).controlSize(.large)
             Divider()
+            structureControls
             dial("Wave", value: warpValue(\.wave, "wave"), range: 0...1, defaultValue: 0, format: .percent)
             dial("Twist", value: warpValue(\.twist, "twist"), range: -5...5, defaultValue: 0, format: .decimal)
             dial("Bulge", value: warpValue(\.bulge, "bulge"), range: -0.9...0.9, defaultValue: 0, format: .percent)
@@ -350,7 +355,6 @@ struct RefinementView: View {
                     ColorPicker("Canvas colour", selection: Binding(get: { studio.art.background.color }, set: { v in studio.change("background") { $0.background = Ink(v) } }), supportsOpacity: false)
             }
             Divider()
-            structureControls
             effectControls
             Button("Reset adjustments") { studio.change("reset-warp") { $0.warp = Warp(); $0.effects = Effects(); $0.structure = Structure() } }.modifier(StudioButtons()).controlSize(.large)
         }
