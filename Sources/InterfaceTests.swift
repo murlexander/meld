@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 
 /// Checks for what the interface does with work: kept previews, the selection, Original, the panels
@@ -30,6 +31,7 @@ enum InterfaceTests {
         original(studio)
         try messages(studio, root: root)
         keys(studio)
+        contrast()
     }
     private static func make(_ studio: Studio, _ count: Int = 6) { studio.makeTrials(count: count); wait { !studio.makingTrials } }
 
@@ -199,5 +201,17 @@ enum InterfaceTests {
         check(press("=", .command) && studio.canvasZoom.count == zooms + 1 && studio.canvasZoom.step == 1 && studio.thumbnailSize == size, "zooming in Refine changes the picture and not the thumbnails")
         check(press("м") && studio.makingTrials && studio.stage == .previews, "V makes variations of the open preview")
         studio.stop(); window.close()
+    }
+
+    private static func contrast() {
+        for name in [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
+            var parts: [Double] = []
+            NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+                let colour = NSColor(Color.meldFill).usingColorSpace(.sRGB)!
+                parts = [colour.redComponent, colour.greenComponent, colour.blueComponent].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            }
+            let ratio = 1.05 / (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2] + 0.05)
+            check(ratio >= 4.5, "white on the teal fill has a contrast of \(String(format: "%.1f", ratio)):1 in \(name.rawValue)")
+        }
     }
 }

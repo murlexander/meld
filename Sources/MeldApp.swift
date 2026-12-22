@@ -33,7 +33,7 @@ private typealias AppState<Value> = SwiftUI.State<Value>
     var body: some Scene {
         Window("Meld", id: "studio") {
             StudioView(studio: studio)
-        }.defaultSize(width: 1280, height: 820).windowStyle(.automatic).windowToolbarStyle(.unified)
+        }.defaultSize(width: 1280, height: 820).windowStyle(.automatic).windowToolbarStyle(.unified(showsTitle: false))
             .commands { MeldCommands(studio: studio) }
     }
 }

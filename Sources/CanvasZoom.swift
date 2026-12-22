@@ -82,11 +82,11 @@ struct ZoomCanvas<Content: View>: View {
             Button("Fit") { manualScale = nil }
                 .buttonStyle(.borderless)
                 .fontWeight(manualScale == nil ? .semibold : .regular)
-                .foregroundStyle(manualScale == nil ? tint : .primary)
+                .foregroundStyle(.primary)
                 .frame(width: 30, height: 24)
-                .accessibilityLabel("Fit artwork in window")
+                .accessibilityLabel("Zoom to Fit").accessibilityIdentifier("zoom-fit")
                 .accessibilityAddTraits(manualScale == nil ? .isSelected : [])
-                .help("Fit artwork in window")
+                .help("Fit the picture in the window (⌘0)")
             ResettableSlider(value: Binding(get: { CanvasZoomGeometry.fraction(scale) },
                                   set: { manualScale = CanvasZoomGeometry.scale($0) }),
                              range: 0...1, label: "Canvas zoom", identifier: "slider-zoom", reset: { manualScale = nil },

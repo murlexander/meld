@@ -13,7 +13,7 @@ struct StudioView: View {
             case .previews: TrialsView(studio: studio)
             case .refine: RefinementView(studio: studio)
             }
-        }.frame(minWidth: 1050, minHeight: 700)
+        }.frame(minWidth: 900, minHeight: 600)
             .tint(.meldAccent).accentColor(.meldAccent)
             .background { KeyListener(studio: studio) }
             .problemAlert(studio)
@@ -38,7 +38,7 @@ struct RefinementView: View {
         .inspector(isPresented: $studio.inspectorShown) {
             Inspector(studio: studio, editingName: $editingName).inspectorColumnWidth(280)
         }
-        .navigationTitle("")
+        .navigationTitle(studio.activeTitle ?? "Meld")
         .onOpenURL { url in
             studio.importImages([url])
         }
@@ -96,6 +96,7 @@ struct RefinementView: View {
                     }
                     .font(.system(size: 13)).padding(.vertical, 4)
                     .contentShape(Rectangle()).tag(layer.id)
+                    .accessibilityElement(children: .contain).accessibilityLabel(layer.name).accessibilityIdentifier("layer-\(layer.id.uuidString.prefix(8))")
                     .help(layer.sourcePath ?? "Drag to reorder " + layer.name)
                     .contextMenu {
                         Button("Duplicate Layer") { studio.selected = layer.id; studio.duplicate() }
@@ -124,6 +125,7 @@ struct RefinementView: View {
                 ZStack {
                     if let preview = studio.preview {
                         Image(nsImage: preview).resizable().interpolation(.high).scaledToFit()
+                            .accessibilityLabel("Picture").accessibilityIdentifier("canvas")
                     }
                     if studio.art.layers.isEmpty {
                         VStack(spacing: 14) {
@@ -147,6 +149,7 @@ struct RefinementView: View {
             if let view = studio.canvasLabel {
                 Text(view).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 4)
                     .background(.regularMaterial, in: Capsule()).padding(.top, 20).allowsHitTesting(false)
+                    .accessibilityIdentifier("canvas-label")
             }
         }
         // Above the zoom capsule. The picture keeps its size.

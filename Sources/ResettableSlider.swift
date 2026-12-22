@@ -34,6 +34,9 @@ struct ResettableSlider: NSViewRepresentable {
         slider.toolTip = help
         slider.onChange = { value = $0 }
         slider.onReset = reset
+        if slider.accessibilityCustomActions() == nil {
+            slider.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Reset") { [weak slider] in slider?.onReset(); return slider != nil }])
+        }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ResetSlider, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 105, height: small ? 20 : 22)

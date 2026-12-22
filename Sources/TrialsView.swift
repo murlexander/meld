@@ -82,6 +82,8 @@ struct TrialsView: View {
                 // Wait for the first layout so the selected row exists before scrolling.
                 try? await Task.sleep(for: .milliseconds(30))
                 if let id = studio.gridSelection { proxy.scrollTo(id, anchor: .center) }
+                // The start screen's button still has the focus when the grid appears.
+                gridFocused = true
             }
         }
         .focusable().focused($gridFocused).focusEffectDisabled()
@@ -95,8 +97,7 @@ struct TrialsView: View {
             }
             return .handled
         }
-        .onAppear { gridFocused = true }
-        .background(Color(nsColor: .windowBackgroundColor)).navigationTitle("")
+        .background(Color(nsColor: .windowBackgroundColor)).navigationTitle("Previews")
         .background { TrialsToolbar(studio: studio).equatable() }
     }
 
@@ -120,13 +121,13 @@ struct TrialsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         if studio.groups.count > 1 {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(group.title).font(.headline)
-                                Text("\(items.count)").foregroundStyle(.secondary).monospacedDigit()
+                                Text(group.title).font(.headline).accessibilityAddTraits(.isHeader).accessibilityIdentifier("set-\(group.id)")
+                                Text("\(items.count)").foregroundStyle(.secondary).monospacedDigit().accessibilityLabel(counted(items.count, "preview"))
                             }
                         }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: cellWidth), spacing: spacing)], spacing: 16) {
                             ForEach(items) { trial in
-                                TrialCell(studio: studio, trial: trial, adjusted: trial.adjusted, selected: studio.gridSelection == trial.id,
+                                TrialCell(studio: studio, trial: trial, adjusted: trial.adjusted, selected: studio.gridSelection == trial.id, focused: gridFocused && studio.gridSelection == trial.id,
                                           picked: studio.favouriteTrials.contains(trial.id), width: cellWidth, busy: busy,
                                           varyDisabled: varyDisabled, copying: studio.copying, problem: studio.problem(with: trial), focus: { gridFocused = true })
                                     .equatable().id(trial.id)
@@ -150,6 +151,8 @@ private struct TrialCell: View, Equatable {
     let trial: Trial
     let adjusted: Bool
     let selected: Bool
+    /// Whether the arrow keys move this selection.
+    let focused: Bool
     let picked: Bool
     let width: CGFloat
     let busy: Bool
@@ -159,11 +162,12 @@ private struct TrialCell: View, Equatable {
     let focus: () -> Void
     static func == (a: Self, b: Self) -> Bool {
         a.studio === b.studio && a.trial.id == b.trial.id && a.trial.thumbnail === b.trial.thumbnail && a.trial.title == b.trial.title
-            && a.adjusted == b.adjusted && a.selected == b.selected && a.picked == b.picked && a.width == b.width
+            && a.adjusted == b.adjusted && a.selected == b.selected && a.focused == b.focused && a.picked == b.picked && a.width == b.width
             && a.busy == b.busy && a.varyDisabled == b.varyDisabled && a.copying == b.copying && a.problem == b.problem
     }
     var body: some View {
-        VStack(spacing: 8) {
+        let pickCommand = picked ? "Remove from Picks" : "Add to Picks", outline = focused ? Color.meldAccent : .secondary
+        VStack(spacing: 4) {
             Image(decorative: trial.thumbnail, scale: 1).resizable().scaledToFit()
                 .frame(maxWidth: .infinity).frame(height: width - 12)
                 .background(Color(nsColor: .controlBackgroundColor))
@@ -178,25 +182,32 @@ private struct TrialCell: View, Equatable {
                 .onTapGesture(count: 2) { guard !studio.makingTrials else { return }; studio.openTrial(trial.id) }
                 .simultaneousGesture(TapGesture().onEnded { studio.gridSelection = trial.id; focus() })
                 .onDrag { studio.dragProvider(for: trial.id) }
-                .accessibilityLabel("Preview \(trial.title)").accessibilityValue(problem ?? "").accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+                .accessibilityElement().accessibilityLabel("Preview \(trial.title)").accessibilityIdentifier("preview-\(trial.number)")
+                .accessibilityValue([picked ? "picked" : nil, adjusted ? "adjusted" : nil, problem].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
                 .accessibilityAction { studio.openTrial(trial.id) }
+                .accessibilityAction(named: "Refine") { studio.openTrial(trial.id) }
+                .accessibilityAction(named: pickCommand) { studio.toggleFavourite(trial.id) }
+                .accessibilityAction(named: "Make 12 Variations") { studio.makeVariations(of: trial.id) }
             HStack(spacing: 5) {
-                Text(trial.title).font(.caption).foregroundStyle(selected ? .primary : .secondary)
-                if adjusted { Image(systemName: "slider.horizontal.3").font(.caption2).foregroundStyle(.secondary).help("Adjusted") }
+                Text(trial.title).font(.caption).foregroundStyle(selected ? .primary : .secondary).accessibilityHidden(true)
+                if adjusted { Image(systemName: "slider.horizontal.3").font(.caption2).foregroundStyle(.secondary).help("Adjusted").accessibilityHidden(true) }
                 Spacer(minLength: 0)
                 Button { studio.toggleFavourite(trial.id) } label: {
                     Image(systemName: picked ? "star.fill" : "star")
-                        .foregroundStyle(picked ? Color.accentColor : .secondary)
-                }.buttonStyle(.plain).padding(3)
-                    .accessibilityLabel("\(picked ? "Unpick" : "Pick") preview \(trial.number)")
-            }.padding(.horizontal, 2)
+                        .foregroundStyle(picked ? Color.meldAccent : .secondary)
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("\(pickCommand) (\(picked ? "D" : "F"))")
+                    .accessibilityLabel("Pick \(trial.title)").accessibilityValue(picked ? "on" : "off").accessibilityAddTraits(.isToggle)
+                    .accessibilityIdentifier("pick-\(trial.number)")
+            }.padding(.leading, 2)
         }
         .padding(6)
-        .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { if selected { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2) } }
+        .background(selected ? outline.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { if selected { RoundedRectangle(cornerRadius: 8).strokeBorder(outline, lineWidth: 2) } }
         .contextMenu {
             Button("Refine") { studio.openTrial(trial.id) }.disabled(busy)
-            Button(picked ? "Remove from Picks" : "Add to Picks") { studio.toggleFavourite(trial.id) }
+            Button(pickCommand) { studio.toggleFavourite(trial.id) }
             Button("Make 12 Variations") { studio.makeVariations(of: trial.id) }.disabled(varyDisabled)
             Menu("Vary Only") { FocusButtons(studio: studio, id: trial.id) }.disabled(varyDisabled)
             Divider()

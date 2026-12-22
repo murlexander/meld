@@ -1026,7 +1026,7 @@ struct Artwork: Equatable {
         history = []; future = []; refinementHistory = []; refinementFuture = []; lastKey = ""
         activeTrialID = id; gridSelection = id; stage = .refine; revision += 1; palette = []
         selected = trial.art.layers.first(where: { $0.material == .image })?.id
-        comparing = false; schedule()
+        comparing = false; confirmation = nil; schedule()
     }
     var activeTrial: Trial? { trials.first { $0.id == activeTrialID } }
     /// The open preview's title with its current, not yet stored, adjustments.
