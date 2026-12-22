@@ -31,6 +31,7 @@ enum InterfaceTests {
         original(studio)
         try messages(studio, root: root)
         keys(studio)
+        access(studio)
         contrast()
     }
     private static func make(_ studio: Studio, _ count: Int = 6) { studio.makeTrials(count: count); wait { !studio.makingTrials } }
@@ -201,6 +202,50 @@ enum InterfaceTests {
         check(press("=", .command) && studio.canvasZoom.count == zooms + 1 && studio.canvasZoom.step == 1 && studio.thumbnailSize == size, "zooming in Refine changes the picture and not the thumbnails")
         check(press("м") && studio.makingTrials && studio.stage == .previews, "V makes variations of the open preview")
         studio.stop(); window.close()
+    }
+
+    /// What agents and assistive apps rely on, read from the real interface in a window that is never
+    /// shown. The identifiers are listed in docs/DEVELOPMENT.md and must not change.
+    private static func access(_ studio: Studio) {
+        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")) // SwiftUI builds its tree on demand.
+        let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 1280, height: 820), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: StudioView(studio: studio)); host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = [.minSize]
+        window.contentView = host
+        func get(_ item: NSObject, _ name: String) -> Any? { item.responds(to: Selector((name))) ? item.perform(Selector((name)))?.takeUnretainedValue() : nil }
+        func items(_ parent: NSObject) -> [NSObject] { [parent] + ((get(parent, "accessibilityChildren") as? [NSObject]) ?? []).flatMap(items) }
+        func find(_ id: String) -> [NSObject] { items(window).filter { get($0, "accessibilityIdentifier") as? String == id } }
+        func missing(_ ids: [String]) -> [String] {
+            let deadline = Date().addingTimeInterval(5)
+            var left = ids
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); left = ids.filter { find($0).isEmpty } } while !left.isEmpty && Date() < deadline
+            return left
+        }
+        func name(_ id: String) -> String? { find(id).first.flatMap { get($0, "accessibilityLabel") as? String } }
+        func act(_ id: String, _ action: String) -> Bool {
+            (find(id).first.flatMap { get($0, "accessibilityCustomActions") as? [NSAccessibilityCustomAction] } ?? []).first { $0.name == action }.map { action in
+                if let handler = action.handler { return handler() }
+                _ = action.target?.perform(action.selector, with: action); return true
+            } ?? false
+        }
+        let trial = studio.orderedTrials[0], cell = "preview-\(trial.number)"
+        var gone = missing([cell, "pick-\(trial.number)", "set-\(trial.group)", "folder", "filter", "status", "make", "variations", "export"])
+        check(gone.isEmpty && name(cell) == "Preview \(trial.title)" && find("message-bar").isEmpty == !studio.hasMessage, "the grid's previews and controls have their identifiers and names \(gone)")
+        studio.setPick(trial.id, false)
+        check(act(cell, "Add to Picks") && studio.favouriteTrials.contains(trial.id) && act(cell, "Refine") && studio.activeTrialID == trial.id, "a preview can be picked and refined by name")
+        gone = missing(["previews", "previous", "next", "undo", "redo", "original", "inspector", "pick", "variations", "export", "status", "canvas", "zoom-fit", "slider-zoom",
+                        "tabs", "tab-adjust", "tab-canvas", "tab-layer", "slider-distortion", "slider-pattern", "slider-colour", "slider-contrast", "reset-to-original", "view", "copy-palette", "palette-1"])
+        check(gone.isEmpty && name("slider-contrast") == "Contrast", "Refine and its Adjust tab have their identifiers and names \(gone)")
+        let contrast = trial.original.warp.contrast
+        studio.setRefinement("contrast", value: contrast + 0.3)
+        check(act("slider-contrast", "Reset") && studio.art.warp.contrast == contrast, "a slider can be reset by name")
+        studio.change("open two groups") { $0.warp.twist = 1; $0.effects.grain = 0.1 }; studio.tab = .canvas
+        gone = missing(["format", "group-structure", "group-distortion", "distort-flow", "slider-twist", "group-colour", "slider-saturation", "canvas-colour", "recolour", "group-mirror", "group-blur", "remove-all-effects"])
+        check(gone.isEmpty && find("group-distortion").count == 1 && find("slider-twist").count == 1, "the Canvas tab has its identifiers, each once \(gone)")
+        studio.tab = .layer
+        gone = missing(["add-images", "add-dots", "layer-name", "blend", "slider-opacity", "group-placement"])
+        check(gone.isEmpty, "the Layer tab and the sidebar have their identifiers \(gone)")
+        window.close(); studio.showTrials()
     }
 
     private static func contrast() {

@@ -82,16 +82,12 @@ struct RefinementView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
-                        Button {
-                            studio.change("visible-\(layer.id)-\(UUID())") { a in
-                                if let i = a.layers.firstIndex(where: { $0.id == layer.id }) { a.layers[i].visible.toggle() }
-                            }
-                        } label: {
+                        Button { studio.toggleVisible(layer.id) } label: {
                             Image(systemName: layer.visible ? "eye" : "eye.slash").foregroundStyle(.secondary)
                                 .frame(width: 28, height: 28).contentShape(Rectangle())
                         }
                             .buttonStyle(.plain).help(layer.visible ? "Hide this layer" : "Show this layer")
-                            .accessibilityLabel("Show \(layer.name)").accessibilityValue(layer.visible ? "on" : "off").accessibilityAddTraits(.isToggle)
+                            .accessibilityRepresentation { Toggle("Show \(layer.name)", isOn: Binding(get: { layer.visible }, set: { _ in studio.toggleVisible(layer.id) })) }
                             .accessibilityIdentifier("layer-visible-\(layer.id.uuidString.prefix(8))")
                     }
                     .font(.system(size: 13)).padding(.vertical, 4)

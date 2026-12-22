@@ -439,6 +439,9 @@ struct Artwork: Equatable {
         let l = Layer(name: type.label, material: type, opacity: 0.55, blend: .multiply)
         change("add-\(UUID())") { $0.layers.append(l) }; selected = l.id
     }
+    func toggleVisible(_ id: UUID) {
+        change("visible-\(id)-\(UUID())") { a in if let i = a.layers.firstIndex(where: { $0.id == id }) { a.layers[i].visible.toggle() } }
+    }
     func remove() {
         guard let id = selected else { return }
         change("delete-\(UUID())") { $0.layers.removeAll { $0.id == id } }

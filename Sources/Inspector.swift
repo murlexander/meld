@@ -101,7 +101,8 @@ private struct CanvasControls: View {
             } label: {
                 GroupTitle(group.rawValue).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     .onTapGesture { set(group, !open.contains(group)) }
-            }.accessibilityIdentifier("group-\(group)")
+                    .accessibilityIdentifier("group-\(group)") // On the whole group it would replace those of its controls.
+            }
         }
         .onAppear(perform: openUsed)
         .onChange(of: studio.activeTrialID) { _, _ in openUsed() }
@@ -234,7 +235,7 @@ private struct LayerControls: View {
     var body: some View {
         if let layer = studio.current {
             TextField("Layer name", text: Binding(get: { studio.current?.name ?? "" }, set: { value in studio.updateLayer("name") { $0.name = value } }))
-                .textFieldStyle(.roundedBorder).focused(editingName).accessibilityIdentifier("layer-name")
+                .textFieldStyle(.roundedBorder).focused(editingName).accessibilityLabel("Layer Name").accessibilityIdentifier("layer-name")
             Row("Blend") {
                 Picker("Blend", selection: Binding(get: { studio.current?.blend ?? .normal }, set: { value in studio.updateLayer("blend") { $0.blend = value } })) {
                     ForEach(Blend.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -267,7 +268,7 @@ private struct LayerControls: View {
                     }
                     Button("Reset Placement") { studio.resetPlacement() }.accessibilityIdentifier("reset-placement")
                 }.padding(.top, 12)
-            } label: { GroupTitle("Placement") }.accessibilityIdentifier("group-placement")
+            } label: { GroupTitle("Placement").accessibilityIdentifier("group-placement") }
         } else {
             Text("Select a layer in the sidebar, or add images or a pattern there.").foregroundStyle(.secondary)
         }
@@ -366,6 +367,7 @@ struct Dial: View {
         VStack(spacing: 5) {
             HStack { Text(name); Spacer(); Text(format.text(value)).foregroundStyle(.secondary).monospacedDigit() }.accessibilityHidden(true)
             ResettableSlider(value: $value, range: range, label: name, identifier: "slider-\(key)", reset: { value = resetValue }, valueDescription: format.text(value))
+                .accessibilityAction(named: "Reset") { value = resetValue }
         }
     }
 }

@@ -198,7 +198,7 @@ private struct TrialCell: View, Equatable {
                         .foregroundStyle(picked ? Color.meldAccent : .secondary)
                         .frame(width: 28, height: 28).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("\(pickCommand) (\(picked ? "D" : "F"))")
-                    .accessibilityLabel("Pick \(trial.title)").accessibilityValue(picked ? "on" : "off").accessibilityAddTraits(.isToggle)
+                    .accessibilityRepresentation { Toggle("Pick \(trial.title)", isOn: Binding(get: { picked }, set: { _ in studio.toggleFavourite(trial.id) })) }
                     .accessibilityIdentifier("pick-\(trial.number)")
             }.padding(.leading, 2)
         }

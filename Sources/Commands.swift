@@ -56,24 +56,23 @@ private struct CopyItem: View {
     }
 }
 private struct ViewItems: View {
-    @Bindable var studio: Studio
+    let studio: Studio
     var body: some View {
         let refining = studio.stage == .refine
-        Picker("Show", selection: $studio.picksOnly) {
-            Text("All").tag(false)
-            Text("Picks").tag(true)
-        }.pickerStyle(.inline).disabled(studio.stage != .previews)
+        Group {
+            Toggle("All", isOn: Binding(get: { !studio.picksOnly }, set: { _ in studio.picksOnly = false }))
+            Toggle("Picks", isOn: Binding(get: { studio.picksOnly }, set: { _ in studio.picksOnly = true }))
+        }.disabled(studio.stage != .previews)
         Divider()
         Button("Zoom In") { studio.zoom(1) }.keyboardShortcut("+").disabled(!studio.canZoom(1))
         Button("Zoom Out") { studio.zoom(-1) }.keyboardShortcut("-").disabled(!studio.canZoom(-1))
         Button("Zoom to Fit") { studio.zoom(0) }.keyboardShortcut("0").disabled(!refining)
-        Divider()
+        // An inline picker brings its own separators.
         Picker("Picture", selection: Binding(get: { studio.study }, set: { studio.setStudy($0) })) {
             ForEach(Array(Study.allCases.enumerated()), id: \.element) { index, study in
                 Text(study.rawValue).tag(study).keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
             }
         }.pickerStyle(.inline).disabled(!refining)
-        Divider()
         Button(studio.inspectorShown ? "Hide Inspector" : "Show Inspector") { studio.inspectorShown.toggle() }
             .keyboardShortcut("i", modifiers: [.command, .option]).disabled(!refining)
     }

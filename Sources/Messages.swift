@@ -38,18 +38,20 @@ struct StatusLine: View {
 struct MessageBar: View {
     let studio: Studio
     var body: some View {
-        VStack(spacing: 8) {
-            if let problem = studio.sessionProblem {
-                row(problem + (studio.trials.isEmpty ? "" : " Export your picks before closing."), id: "session-problem", warning: true)
-            }
-            if let note = studio.sessionNote {
-                row(note, id: "session-note", warning: true) { studio.sessionNote = nil }
-            }
-            if let result = studio.result {
-                row(result.text, id: "result", files: result.files) { studio.result = nil }
-            }
-        }.padding(.horizontal, 16)
-            .accessibilityElement(children: .contain).accessibilityIdentifier("message-bar")
+        if studio.hasMessage {
+            VStack(spacing: 8) {
+                if let problem = studio.sessionProblem {
+                    row(problem + (studio.trials.isEmpty ? "" : " Export your picks before closing."), id: "session-problem", warning: true)
+                }
+                if let note = studio.sessionNote {
+                    row(note, id: "session-note", warning: true) { studio.sessionNote = nil }
+                }
+                if let result = studio.result {
+                    row(result.text, id: "result", files: result.files) { studio.result = nil }
+                }
+            }.padding(.horizontal, 16)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("message-bar")
+        }
     }
     private func row(_ text: String, id: String, warning: Bool = false, files: [URL] = [], dismiss: (() -> Void)? = nil) -> some View {
         HStack(spacing: 12) {

@@ -28,15 +28,14 @@ struct ResettableSlider: NSViewRepresentable {
         slider.doubleValue = value
         slider.controlSize = small ? .small : .regular
         slider.trackFillColor = fill
-        slider.setAccessibilityLabel(label)
-        slider.setAccessibilityIdentifier(identifier)
-        slider.setAccessibilityValueDescription(valueDescription)
         slider.toolTip = help
         slider.onChange = { value = $0 }
         slider.onReset = reset
-        if slider.accessibilityCustomActions() == nil {
-            slider.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Reset") { [weak slider] in slider?.onReset(); return slider != nil }])
-        }
+        // The cell is what assistive apps see, not the view.
+        guard let element = slider.cell else { return }
+        element.setAccessibilityLabel(label)
+        element.setAccessibilityIdentifier(identifier)
+        element.setAccessibilityValueDescription(valueDescription)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ResetSlider, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 105, height: small ? 20 : 22)
