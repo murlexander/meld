@@ -207,7 +207,7 @@ enum InterfaceTests {
     /// What agents and assistive apps rely on, read from the real interface in a window that is never
     /// shown. The identifiers are listed in docs/DEVELOPMENT.md and must not change.
     private static func access(_ studio: Studio) {
-        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")) // SwiftUI builds its tree on demand.
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface") // SwiftUI builds its tree on demand.
         let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 1280, height: 820), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: StudioView(studio: studio)); host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = [.minSize]

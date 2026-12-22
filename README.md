@@ -8,24 +8,24 @@ Future updates may bring Meld and Louppe together in a broader archive for artwo
 
 ## Current workflow
 
-1. Choose a source folder and a square, portrait, or landscape format.
-2. **Generate 36 previews** (⌘R). Each set explores eight styles, with RAW files and subfolders included.
+1. Choose a folder of photos, or drop one on the start screen. Pick square, portrait or landscape. RAW files and subfolders are included.
+2. **Make 36 Previews** (⌘R). Each set has eight styles.
 3. Browse like Photos: click to select, double-click or Return to refine, arrow keys to move. **F** picks and **D** unpicks, as in Louppe.
-4. **Variations** (V or ⌥⌘R) adds a row of 12 relatives of the selected preview, from close to bold, using images already in memory. The arrow beside the button, or ⌥⌘1 to ⌥⌘3, varies only the composition, the colour or the pattern and keeps the rest.
-5. Refine a preview: adjust distortion, pattern amount, colour, and contrast. More controls adds masks, mirror, structure (halftone, slits or mosaic), colour treatment, blur and grain. Step through previews with ⌘[ and ⌘]. Esc returns to the grid. Your edits stay with each image.
+4. **Make 12 Variations** (V or ⌥⌘R) adds a row of 12 relatives of the selected preview, from close to bold, using photos already in memory. The arrow beside the button, or ⌥⌘1 to ⌥⌘3, varies only the composition, the colour or the pattern and keeps the rest.
+5. Refine a preview. The inspector has three tabs. **Adjust** has distortion, pattern amount, colour and contrast. **Canvas** has the format, structure (halftone, slits or mosaic), distortion, colour treatment, mirror, blur and grain. **Layer** has the blend, mask and placement of one layer, and opens the layer sidebar. Step through previews with ⌘[ and ⌘]. Esc returns to the grid. Your edits stay with each preview.
 6. Check composition with the **Values** and **Notan** views (⌘2, ⌘3), and copy the preview's palette as hex values.
-7. **Export picks** writes PNGs at 2400 or 4800 pixels on the longest side, with a contact sheet and palettes. 4800 pixels prints 41 cm wide at 300 dpi and reads the original photos again for more detail. Copy Image (⇧⌘C) or drag a preview into another app for a single 2400-pixel PNG.
-8. Each exported PNG has a recipe card beside it, a small JSON file. **Open Recipe** (⌘O) turns cards back into editable picks, as long as the original photos are unchanged. Cards include the full file paths of your photos, so delete the card before sharing a picture if that matters.
+7. **Export Picks** (⌘E) writes PNGs at 2400 or 4800 pixels on the longest side, with a contact sheet and palettes. 4800 pixels prints 41 cm wide at 300 dpi and reads the original photos again for more detail. Copy Image (⇧⌘C) or drag a preview into another app for a single 2400-pixel PNG.
+8. Each exported PNG has a recipe card beside it, a small JSON file. **Open Recipe** (⇧⌘O) turns cards back into editable picks, as long as the original photos are unchanged. Cards include the full file paths of your photos, so delete the card before sharing a picture if that matters.
 
-A new set keeps your picks in their own rows and replaces the rest. The last source folder is remembered without scanning at startup.
+A new set keeps your picks and the previews you adjusted, in their own rows, and replaces the rest. You can choose the folder for the next set at any time without leaving the grid. Meld remembers the last folder and doesn’t scan it at startup.
 
-Meld saves the session by itself and reopens with it after you quit, or after a crash or force quit. Your picks return with their edits, numbers and rows, and so do the newest 200 previews that you haven't picked. Meld reads the photos again when you first open, vary, copy or export a restored picture. If a photo is missing, changed or on a drive that isn't connected, the picture stays with a warning sign, and it works again once the original photo is back. If you moved your photos, choose their new folder.
+Meld saves the session by itself and reopens with it after you quit, or after a crash or force quit. Your picks return with their edits, numbers and rows, and so do the previews you adjusted and the newest 200 others. Meld reads the photos again when you first open, vary, copy or export a restored picture. If a photo is missing, changed or on a drive that isn't connected, the picture stays with a warning sign, and it works again once the original photo is back. If you moved your photos, choose their new folder.
 
 **Start Fresh** in the File menu clears everything and keeps the session as the previous one. **Bring Back Previous Session** swaps the two, so nothing is lost. If you start fresh again, the older session's picks go to a `Set aside` folder, described below.
 
 The saved session holds small previews and the file paths of your photos, never the photos themselves. It is in `~/Library/Application Support/studio.meld.draft` and takes about 2 MB for a set of 36. Next to it, folders named `Set aside` with a date hold older sessions with picks, and sessions that Meld couldn't read. Meld never deletes these folders. To open one, quit Meld, move the `Session` folder somewhere else and put the `Set aside` folder in its place, renamed `Session`.
 
-The previews are the main workspace. Layer and detailed canvas controls are available under **More controls** when needed. Compare with the generated original or reset a preview. Undo and redo apply to its adjustments.
+Double-click a slider to return it to the value the preview was made with. **Reset to Original** does that for the whole preview, and undo brings your edits back.
 
 Meld generates abstract art ideas for painting. Every group of six previews shows five styles: Flow, Vortex, Blocks, Detail, and mirrored Tiles. The sixth preview takes turns between Halftone (large dots or lines in two inks from the photos), Slits (strips that slide along each other) and Mosaic (flat, irregular cells). Every photo is placed full-bleed as a rotated and often strongly zoomed crop that never shows its edges. Colours are sampled from the source images. Each preview adds a few independent stages that simplify it into colour and shape: mirror symmetry or stretch, double exposures and soft fades between photos, a gradient map, palette swap or value bands, and motion or zoom blur. A set mixes quiet and bold previews and never repeats a combination. Meld starts showing previews while it gathers the remaining material. RAW files use the macOS decoder. Meld works on smaller previews and keeps the developed images for export. Embedded camera previews are a fallback when native development is unavailable.
 
