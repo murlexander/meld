@@ -127,8 +127,9 @@ enum SessionTests {
 
         try missing(root: root, home: home, photos: photos, away: away, check: check, wait: wait, open: { open() }, export: export)
         try memory(root: root, check: check)
+        try storage(root: root, home: home, photos: photos, check: check, wait: wait, open: { open($0) })
         try damage(root: root, home: home, check: check, open: { open($0) })
-        try fresh(home: home, photos: photos, check: check, wait: wait, open: { open($0) })
+        try fresh(root: root, home: home, photos: photos, check: check, wait: wait, open: { open($0) })
         try processes(root: root, home: home, photos: photos, check: check, open: { open($0) })
         check(files(thumbnails).allSatisfy { $0.hasSuffix(".jpg") }, "only thumbnails are stored beside the session")
     }
@@ -236,6 +237,75 @@ enum SessionTests {
         try fm.removeItem(at: folder); try fm.removeItem(at: output)
     }
 
+    /// A disk that fills up, and a session folder that is deleted while Meld runs.
+    private static func storage(root: URL, home: URL, photos: URL, check: (Bool, String) -> Void, wait: (() -> Bool) -> Void, open: (URL) -> (studio: Studio, store: SessionStore)) throws {
+        let fm = FileManager.default, folder = root.appendingPathComponent("full", isDirectory: true)
+        let session = folder.appendingPathComponent("Session"), file = session.appendingPathComponent("session.json"), thumbnails = session.appendingPathComponent("Thumbnails")
+        func names() -> Set<String> { Set((try? fm.contentsOfDirectory(atPath: thumbnails.path)) ?? []) }
+        func pictures() throws -> [[String: Any]] { (try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any])["pictures"] as! [[String: Any]] }
+        func named() throws -> [String] { try pictures().compactMap { $0["thumbnail"] as? String } }
+        func used() -> Int { (fm.enumerator(atPath: session.path)?.compactMap { try? fm.attributesOfItem(atPath: session.appendingPathComponent($0 as! String).path)[.size] as? Int } ?? []).reduce(0, +) }
+        var (studio, store) = open(folder)
+        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
+        // Room for four more thumbnails and the new session.json. A write that doesn't fit leaves half a file, as a full disk does.
+        let limit = used() + 4 * (names().map { (try? fm.attributesOfItem(atPath: thumbnails.appendingPathComponent($0).path)[.size] as? Int) ?? 0 }.max() ?? 0) + 120_000
+        var written = 0
+        store.put = { data, url in
+            let isPicture = url.pathExtension == "jpg"
+            if isPicture ? used() + data.count > limit - 120_000 : used() + data.count > limit { try data.prefix(data.count / 2).write(to: url); throw CocoaError(.fileWriteOutOfSpace) }
+            if isPicture { written += 1 }
+            try data.write(to: url)
+        }
+        for trial in studio.trials { studio.toggleFavourite(trial.id) }
+        studio.makeTrials(count: 12); wait { !studio.makingTrials }; studio.saveNow()
+        wait { studio.sessionProblem != nil }
+        let kept = names()
+        check(try studio.sessionProblem!.contains("every thumbnail") && written > 0 && written < 12 && kept.count == 6 + written && Set(named()) == kept && !fm.fileExists(atPath: file.path + ".new"),
+              "a full disk costs only the thumbnails that don't fit, and leaves no partial files")
+        let before = written
+        studio.toggleFavourite(studio.orderedTrials[0].id); studio.saveNow()
+        check(written == before && names() == kept, "trying again doesn't write the same thumbnails twice")
+        store.release()
+        let picks = studio.favouriteTrials.count
+        (studio, store) = open(folder)
+        check(studio.trials.count == 18 && studio.favouriteTrials.count == picks && studio.error == nil, "every picture and pick is saved on a full disk")
+        // New thumbnails take the last space, so nothing is left for session.json.
+        let old = names()
+        store.put = { data, url in
+            if url.pathExtension == "new", !names().isSubset(of: old) { try data.prefix(100).write(to: url); throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: url)
+        }
+        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
+        wait { studio.sessionProblem != nil }
+        let saved = SessionStore(root.appendingPathComponent("full-copy")); saved.release()
+        try fm.removeItem(at: root.appendingPathComponent("full-copy/Session")); try fm.copyItem(at: session, to: root.appendingPathComponent("full-copy/Session"))
+        let copy = open(root.appendingPathComponent("full-copy"))
+        check(copy.studio.trials.map(\.number) == studio.trials.map(\.number) && names().isSubset(of: old) && !fm.fileExists(atPath: file.path + ".new"), "the settings are saved before new thumbnails when only one fits")
+        copy.store.release()
+        // Not even session.json fits.
+        let whole = try Data(contentsOf: file), present = names()
+        store.put = { data, url in try data.prefix(100).write(to: url); throw CocoaError(.fileWriteOutOfSpace) }
+        studio.makeVariations(of: studio.trials.first { $0.waiting.isEmpty }!.id); wait { !studio.makingTrials }; studio.saveNow()
+        wait { studio.sessionProblem?.contains("can’t save this session") == true }
+        check(try Data(contentsOf: file) == whole && names() == present && !fm.fileExists(atPath: file.path + ".new"), "a completely full disk keeps the last saved session and leaves no partial files")
+        store.put = { try $0.write(to: $1) }
+        studio.toggleFavourite(studio.trials[0].id); studio.saveNow(); wait { studio.sessionProblem == nil }
+        let waiting = Set(studio.trials.filter { !$0.waiting.isEmpty }.map(\.number))
+        check(try Set(named()) == names() && pictures().filter { $0["thumbnail"] == nil }.allSatisfy { waiting.contains($0["number"] as! Int) }, "the missing thumbnails follow once there is room")
+
+        // Files are deleted, and nothing changes afterwards.
+        try fm.removeItem(at: file); studio.saveNow()
+        check(try Set(named()) == names(), "a deleted session.json is written again when Meld quits")
+        try fm.removeItem(at: folder)
+        studio.saveNow()
+        check(try Set(named()) == names() && names().count > 0, "a deleted session folder is written again when Meld quits, with its thumbnails")
+        let other = open(folder)
+        check(other.studio.sessionProblem?.contains("Another copy") == true, "a second copy is still refused after the folder was deleted")
+        other.store.release(); store.release()
+        (studio, store) = open(folder)
+        check(studio.trials.count == copy.studio.trials.count + 12 && studio.error == nil, "the session written again is complete"); store.release()
+    }
+
     private static func damage(root: URL, home: URL, check: (Bool, String) -> Void, open: (URL) -> (studio: Studio, store: SessionStore)) throws {
         let fm = FileManager.default
         let good = try Data(contentsOf: home.appendingPathComponent("Session/session.json"))
@@ -276,6 +346,21 @@ enum SessionTests {
         check(next.studio.error == nil && next.studio.trials.count == count - 1, "the rest of a damaged session is saved again"); next.store.release()
         let unreadable = try launch(try edited { json in picture(&json, 1) { $0["number"] = "two" } })
         check(unreadable.studio.trials.count == count - 1 && unreadable.aside.count == 1, "one picture that can't be decoded doesn't take the others with it"); unreadable.store.release()
+        for key in ["groups", "photos"] {
+            var hurt = 0
+            let result = try launch(try edited { json in
+                var entries = json[key] as! [Any]; hurt = entries.count - 1; entries[hurt] = ["path": 7, "title": 7]; json[key] = entries
+            }), studio = result.studio
+            let numbers = studio.trials.map(\.number), rows = Set(studio.groups.map(\.id))
+            let broken = studio.trials.filter { $0.waiting.contains { $0.bytes == 0 } }
+            check(numbers == whole.studio.trials.map(\.number) && studio.favouriteTrials.count == whole.studio.favouriteTrials.count && studio.trials.allSatisfy { rows.contains($0.group) }
+                  && studio.orderedTrials.count == count && studio.error?.hasPrefix("Part of your last session") == true && result.aside.count == 1, "one damaged entry in \(key) loses no picture and no pick")
+            check(key == "groups" ? broken.isEmpty && studio.groups.contains { $0.title == "Restored previews" }
+                  : !broken.isEmpty && broken.count < count && broken.allSatisfy { $0.thumbnail.width > 100 }, "only what depends on the damaged entry in \(key) changes")
+            studio.saveNow(); result.store.release()
+            let next = open(result.folder)
+            check(next.studio.error == nil && next.studio.trials.map(\.number) == numbers, "a session with a repaired entry in \(key) is saved whole"); next.store.release()
+        }
         let numbers = try launch(try edited { $0["nextNumber"] = Int.max; $0["nextGroup"] = -5; $0["sets"] = Int.min; $0["aspect"] = "Round" })
         check(numbers.studio.trials.count == count && numbers.studio.batchAspect == "Square", "impossible counters are replaced")
         for counter in [1, Int.max] {
@@ -314,7 +399,7 @@ enum SessionTests {
         check(try SelfTest.settle({ locked.studio.sessionProblem == nil }, step: 0.01) && Data(contentsOf: file) != good, "the next save after a failure keeps the change")
     }
 
-    private static func fresh(home: URL, photos: URL, check: (Bool, String) -> Void, wait: (() -> Bool) -> Void, open: (URL?) -> (studio: Studio, store: SessionStore)) throws {
+    private static func fresh(root: URL, home: URL, photos: URL, check: (Bool, String) -> Void, wait: (() -> Bool) -> Void, open: (URL?) -> (studio: Studio, store: SessionStore)) throws {
         let fm = FileManager.default, file = home.appendingPathComponent("Session/session.json"), thumbnails = home.appendingPathComponent("Session/Thumbnails")
         var (studio, store) = open(nil)
         let numbers = studio.orderedTrials.map(\.number), picks = studio.favouriteTrials.count
@@ -326,19 +411,42 @@ enum SessionTests {
         other.studio.saveNow()
         check(try Data(contentsOf: file) == kept, "a second copy never writes the session")
 
+        func aside() throws -> [URL] { try fm.contentsOfDirectory(at: home, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("Set aside") } }
         studio.startFresh()
-        check(studio.trials.isEmpty && studio.favouriteTrials.isEmpty && studio.groups.isEmpty && studio.stage == .material && studio.canBringBack && !fm.fileExists(atPath: file.path), "Start Fresh clears previews and picks")
+        check(studio.trials.isEmpty && studio.favouriteTrials.isEmpty && studio.groups.isEmpty && studio.stage == .material && studio.canBringBack && !studio.canStartFresh && !fm.fileExists(atPath: file.path), "Start Fresh clears previews and picks")
         studio.bringBackSession()
-        check(studio.orderedTrials.map(\.number) == numbers && studio.favouriteTrials.count == picks && studio.stage == .previews && !studio.canBringBack, "Bring Back Last Session undoes it")
+        check(studio.orderedTrials.map(\.number) == numbers && studio.favouriteTrials.count == picks && studio.stage == .previews && !studio.canBringBack, "Bring Back Previous Session undoes it")
         studio.startFresh(); store.release()
         (studio, store) = open(nil)
         check(studio.stage == .material && studio.error == nil && studio.canBringBack, "after Start Fresh the next launch is empty and can still bring the session back")
         studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }
         studio.saveNow()
         check(try studio.trials.map(\.number) == Array(1...6) && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6 + numbers.count, "a fresh session starts at 1 and keeps the previous thumbnails")
-        studio.startFresh(); studio.bringBackSession()
-        studio.toggleFavourite(studio.trials[0].id); studio.saveNow()
-        check(try studio.trials.count == 6 && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6, "only one previous session is kept, and unused thumbnails are removed")
+        // The two sessions trade places, with an edit that wasn't saved yet.
+        studio.toggleFavourite(studio.trials[1].id)
+        studio.openTrial(studio.trials[0].id); studio.setRefinement("colour", value: 0.3)
+        check(studio.canBringBack && studio.canStartFresh, "Bring Back Previous Session is offered while there are previews")
+        studio.bringBackSession()
+        check(studio.orderedTrials.map(\.number) == numbers && studio.favouriteTrials.count == picks && studio.stage == .previews && studio.canBringBack && !studio.canUndo, "the previous session replaces the current one")
+        studio.saveNow(); store.release()
+        (studio, store) = open(nil)
+        check(studio.orderedTrials.map(\.number) == numbers && studio.canBringBack, "the session that was brought back opens at the next launch")
+        studio.bringBackSession()
+        check(studio.trials.count == 6 && studio.favouriteTrials.count == 1 && studio.trials.first { $0.number == 1 }?.refinement.colour == 0.3, "bringing back twice returns to the first session, with its last edit")
+        check(try aside().isEmpty && fm.contentsOfDirectory(atPath: thumbnails.path).count >= 6 + numbers.count, "nothing is set aside while two sessions trade places")
+        // Start Fresh with a previous session that has picks.
+        studio.startFresh()
+        let past = try aside()
+        check(past.count == 1 && studio.canBringBack, "Start Fresh sets an earlier previous session with picks aside")
+        let old = root.appendingPathComponent("old", isDirectory: true)
+        try fm.createDirectory(at: old, withIntermediateDirectories: true); try fm.copyItem(at: past[0], to: old.appendingPathComponent("Session"))
+        let returned = SessionStore(old), (contents, note) = returned.load(); returned.release()
+        check(note == nil && Set(contents!.trials.map(\.number)) == Set(numbers) && contents!.picks.count == picks && contents!.stale.isEmpty, "a session that was set aside is complete, and opens in place of the Session folder")
+        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 5); wait { !studio.makingTrials }
+        studio.bringBackSession(); studio.startFresh() // The previous session has no picks now.
+        check(try aside().count == 1, "a previous session without picks is not set aside")
+        studio.bringBackSession(); studio.toggleFavourite(studio.trials[0].id); studio.saveNow()
+        check(try studio.trials.count == 6 && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6, "unused thumbnails are removed")
 
         // The size on disk is bounded by the picks and 200 other previews.
         let base = studio.trials[0]
@@ -390,6 +498,7 @@ enum SessionTests {
             check(run.process.terminationReason == .uncaughtSignal, "a save is killed at “\(step)”")
             try survives(folder, "a kill at “\(step)” leaves a complete session")
         }
+        let last = SessionStore(home), base = last.load().contents!.trials[0]; last.release()
         let folder = root.appendingPathComponent("kill-random", isDirectory: true)
         var random = RecipeRandom(seed: 3)
         for i in 1...12 {
@@ -397,6 +506,36 @@ enum SessionTests {
             _ = run.output.fileHandleForReading.availableData // The first save is done.
             usleep(UInt32(random.value(0...60) * 1000)); kill(run.process.processIdentifier, SIGKILL); run.process.waitUntilExit()
             try survives(folder, "force-quitting while saving leaves a complete session (\(i) of 12)")
+        }
+
+        // Kills during Start Fresh and during a swap. The current session has five pictures and the previous one three, all picked.
+        func contents(_ count: Int) -> SessionStore.Contents {
+            var contents = SessionStore.Contents(groups: [TrialGroup(id: 1, title: "Set")])
+            contents.trials = (1...count).map { var trial = Trial(number: $0, style: .flow, art: base.original, thumbnail: base.thumbnail); trial.group = 1; return trial }
+            contents.picks = Set(contents.trials.map(\.id)); return contents
+        }
+        for (task, steps) in [("fresh", ["thumbnails", "new file", "replaced", "copied", "set aside", "put away"]), ("swap", ["thumbnails", "new file", "replaced", "before swap", "swapped"])] {
+            for step in steps {
+                let folder = root.appendingPathComponent("\(task)-\(step)", isDirectory: true), store = SessionStore(folder)
+                store.save(contents(3)) { _ in }; store.finish(); _ = store.putAway()
+                store.save(contents(5)) { _ in }; store.finish(); store.release()
+                let run = try child([task, folder.path, step]); run.process.waitUntilExit()
+                check(run.process.terminationReason == .uncaughtSignal, "\(task == "fresh" ? "Start Fresh" : "a swap") is killed at “\(step)”")
+                // Every complete session on disk, wherever it is.
+                var found: Set<Int> = []
+                for item in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where item.lastPathComponent == "Session" || item.lastPathComponent.hasPrefix("Set aside 2") {
+                    for name in ["session.json", "previous.json"] where FileManager.default.fileExists(atPath: item.appendingPathComponent(name).path) {
+                        let copy = root.appendingPathComponent("found-\(UUID().uuidString)", isDirectory: true), session = copy.appendingPathComponent("Session")
+                        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true); try FileManager.default.copyItem(at: item, to: session)
+                        if name == "previous.json" { _ = rename(session.appendingPathComponent(name).path, session.appendingPathComponent("session.json").path) }
+                        let store = SessionStore(copy), (contents, note) = store.load(); store.release()
+                        if let contents, note == nil, contents.stale.isEmpty, contents.picks.count >= contents.trials.count - 1 { found.insert(contents.trials.count) }
+                    }
+                }
+                let (studio, store2) = open(folder), expected = step == "put away" ? 0 : step == "swapped" ? 3 : 5
+                check(found == [3, 5] && studio.trials.count == expected && studio.error == nil && studio.canBringBack, "both sessions survive a kill at “\(step)”, and Meld opens \(expected == 0 ? "empty" : "one of them")")
+                store2.release()
+            }
         }
 
         // A real quit while previews are made and while picks are exported.
@@ -445,6 +584,11 @@ enum SessionChild {
                 store.save(contents) { _ in }; store.finish()
                 if n == 0 { print("saved"); store.step = { if $0 == arguments[3] { kill(getpid(), SIGKILL) } } }
             }
+        case "fresh", "swap":
+            let store = SessionStore(URL(fileURLWithPath: arguments[1])), studio = Studio(restoreSource: false, starter: false, session: store)
+            studio.toggleFavourite(studio.trials[0].id)
+            store.step = { if $0 == arguments[2] { kill(getpid(), SIGKILL) } }
+            if arguments[0] == "fresh" { studio.startFresh() } else { studio.bringBackSession() }
         case "quit":
             NSApplication.shared.setActivationPolicy(.prohibited)
             let (studio, _) = session(arguments[2])

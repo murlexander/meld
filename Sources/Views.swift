@@ -66,6 +66,7 @@ struct RefinementView: View {
         }
         .onChange(of: studio.surpriseRevision) { _, _ in activePanel = .adjust }
         .onChange(of: studio.status) { _, message in statusHint = message }
+        .onChange(of: studio.sessionProblem, initial: true) { _, problem in if let problem { statusHint = problem } }
         .task(id: statusHint) {
             guard statusHint != nil else { return }
             do { try await Task.sleep(for: .seconds(4)); statusHint = nil }

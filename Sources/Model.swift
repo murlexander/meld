@@ -1311,28 +1311,44 @@ struct Artwork: Equatable {
             guard let self else { return }
             // Kept for the next change or for quitting to try again.
             if problem != nil { self.sessionDirty = true }
-            self.sessionProblem = problem ?? session.unavailable
+            self.sessionProblem = problem ?? session.unavailable; self.hasPreviousSession = session.hasPrevious
         }
     }
     /// Saves any unsaved change and waits for it, for quitting.
-    func saveNow() { saveSession(); session?.finish() }
+    func saveNow() {
+        if let session, !trials.isEmpty, !session.isSaved { sessionDirty = true } // Its folder was deleted.
+        saveSession(); session?.finish()
+    }
     var canStartFresh: Bool { session != nil && session?.unavailable == nil && !trials.isEmpty && !makingTrials && !exportingTrials }
-    var canBringBack: Bool { hasPreviousSession && trials.isEmpty && !makingTrials }
-    /// Clears every preview and pick. The session stays on disk as the previous one until the next
-    /// Start Fresh, so `bringBackSession` can undo this.
+    var canBringBack: Bool { hasPreviousSession && !makingTrials && !exportingTrials }
+    /// Clears every preview and pick. The session stays on disk as the previous one, so
+    /// `bringBackSession` can undo this.
     func startFresh() {
         guard canStartFresh, let session else { return }
+        guard closeSession(), session.putAway() else { stage = .previews; error = "Couldn’t put this session away, so nothing was cleared."; return }
+        replaceSession(with: SessionStore.Contents(aspect: batchAspect))
+        trialMessage = ""; hasPreviousSession = true
+    }
+    /// Shows the previous session. The current one, if there is one, becomes the previous.
+    func bringBackSession() {
+        guard canBringBack, let session else { return }
+        guard closeSession(), session.bringBack() else {
+            stage = trials.isEmpty ? .material : .previews; hasPreviousSession = session.hasPrevious
+            error = "Couldn’t bring back the previous session, so nothing was changed."; return
+        }
+        let (contents, note) = session.load()
+        replaceSession(with: contents ?? SessionStore.Contents(aspect: batchAspect))
+        trialMessage = "Previous session restored"
+        error = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+    }
+    /// Leaves the open preview and saves everything. Returns whether that worked.
+    private func closeSession() -> Bool {
         storeActiveTrial(); cancelPreview(); cancelPhotos(); activeTrialID = nil
         sessionDirty = true; saveSession()
-        guard session.finish(), session.putAway() else { stage = .previews; error = "Couldn’t put this session away, so nothing was cleared."; return }
-        art = Artwork(); preview = nil; history = []; future = []; refinementHistory = []; refinementFuture = []
-        picksOnly = false; show(SessionStore.Contents(aspect: batchAspect))
-        photoProblems = [:]; trialMessage = ""; hasPreviousSession = true
+        return session?.finish() == true
     }
-    func bringBackSession() {
-        guard canBringBack, let session, session.bringBack() else { return }
-        let (contents, note) = session.load()
-        if let contents { show(contents) }
-        error = note; hasPreviousSession = session.hasPrevious
+    private func replaceSession(with contents: SessionStore.Contents) {
+        art = Artwork(); preview = nil; history = []; future = []; refinementHistory = []; refinementFuture = []
+        picksOnly = false; photoProblems = [:]; show(contents)
     }
 }

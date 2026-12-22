@@ -39,8 +39,8 @@ private typealias AppState<Value> = SwiftUI.State<Value>
                     Button("Generate 36 Previews") { studio.makeTrials() }.keyboardShortcut("r")
                         .disabled(studio.sourceFolder == nil || studio.materialsBusy || studio.makingTrials || studio.exportingTrials)
                     Button("Back to Previews") { studio.showTrials() }.disabled(studio.trials.isEmpty)
-                    if studio.canBringBack { Button("Bring Back Last Session") { studio.bringBackSession() } }
-                    else { Button("Start Fresh") { studio.startFresh() }.disabled(!studio.canStartFresh) }
+                    Button("Start Fresh") { studio.startFresh() }.disabled(!studio.canStartFresh)
+                    Button("Bring Back Previous Session") { studio.bringBackSession() }.disabled(!studio.canBringBack)
                     Button("Make 12 Variations") {
                         if let id = studio.commandTarget { studio.makeVariations(of: id) }
                     }.keyboardShortcut("r", modifiers: [.command, .option])

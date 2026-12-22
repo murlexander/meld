@@ -34,7 +34,7 @@ struct MaterialView: View {
             if !studio.trials.isEmpty {
                 Button("Back to previews") { studio.showTrials() }.buttonStyle(.plain).foregroundStyle(.secondary)
             } else if studio.canBringBack {
-                Button("Bring back last session") { studio.bringBackSession() }.buttonStyle(.plain).foregroundStyle(.secondary)
+                Button("Bring back previous session") { studio.bringBackSession() }.buttonStyle(.plain).foregroundStyle(.secondary)
             }
             Spacer()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
