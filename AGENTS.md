@@ -1,0 +1,52 @@
+# Meld for agents
+
+Meld is a native macOS app that makes abstract pictures from a folder of photographs, as references for painting. It belongs to one person, who may have it open while you work.
+
+## Never open the app
+
+Don't run `open Meld.app` or the executable without a command. That shows a window, takes the focus and uses the owner's real session in `~/Library/Application Support/studio.meld.draft`. Never read or change that folder either. The commands and test modes below show no window and keep out of the session.
+
+## Make pictures
+
+`./meld` runs the installed app's command line. To use a build instead, set `MELD_APP`:
+
+```sh
+MELD_APP=./Meld.app ./meld help
+```
+
+`meld help` is complete: options, ranges, output fields, exit codes and the settings in a recipe. The usual way:
+
+```sh
+./meld make <folder of photographs> --out /tmp/set
+# Look at /tmp/set/contact-sheet.png and choose by number.
+./meld vary /tmp/set/07-*.recipe.json --out /tmp/vary-7
+./meld adjust /tmp/set/07-*.recipe.json --out /tmp/calmer-7 --distortion 50
+./meld render /tmp/set/{07,22}-*.recipe.json --out /tmp/final --size 4800
+```
+
+- Standard output is one JSON object. Exit code 3 means that pictures were made but something was skipped, so read `problems`.
+- `--out` must be a new or empty folder outside the photographs.
+- Recipes contain full file paths. Check them before sharing one.
+- The owner opens a result in the app with File > Open Recipe.
+
+## Change Meld
+
+```sh
+zsh build.sh   # builds and signs Meld.app in this folder
+./Meld.app/Contents/MacOS/Meld --self-test /private/tmp/meld-checks   # about 1.5 minutes
+```
+
+- The output folder of the self-test must be under `/private/tmp`. It needs the graphics system, so run it from a normal terminal, and never two at once.
+- To look at the interface without a window, use `--ui-snapshot`. For timing, use `--benchmark` and `--ui-benchmark`. All are described in `docs/DEVELOPMENT.md`.
+- Don't install a build over the owner's app unless asked.
+- Tests give `SessionStore` a folder of their own. Only the normal launch uses `SessionStore.standard`.
+- If an existing recipe would render differently, raise `RecipeCard.currentRenderer`.
+- A new recipe setting needs a default, a range in `RecipeCard.usable` and a line in `Sources/CommandHelp.swift`.
+
+## Where things are
+
+- `README.md`: what the app does, for its owner
+- `docs/DEVELOPMENT.md`: how it works and why, including sessions, recipes, exports and tests
+- `docs/BACKLOG.md`: versions, open decisions and what is not planned
+- `docs/VERIFICATION.md`: what was checked for each version
+- `Sources/Command*.swift`: the command line. `Generation.swift` makes recipes, `Renderer.swift` draws them, and `Model.swift` is the app's state.
