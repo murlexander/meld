@@ -14,15 +14,28 @@ struct Trial: Identifiable {
     var number: Int
     /// The set or variation group this preview belongs to.
     var group = 0
-    let style: CompositionStyle
+    /// The style it was generated in.
+    private let generated: CompositionStyle
     let original: Artwork
     var art: Artwork
     var thumbnail: CGImage
     var refinement = Refinement()
     var adjusted: Bool { art != original }
+    /// The style shown and saved. It follows the picture, because More controls can add, change or
+    /// remove a structure.
+    var style: CompositionStyle {
+        switch art.structure.kind {
+        case .halftone: return .halftone
+        case .slits: return .slits
+        case .mosaic: return .mosaic
+        case .none: break
+        }
+        guard CompositionStyle.rotating.contains(generated) else { return generated }
+        return art.warp.pixel > 0.1 ? .blocks : abs(art.warp.twist) > 1 ? .vortex : art.warp.wave > 0.15 ? .flow : .detail
+    }
     var title: String { String(format: "%02d", number) + " · " + style.rawValue }
     init(number: Int, style: CompositionStyle, art: Artwork, thumbnail: CGImage) {
-        self.number = number; self.style = style; self.original = art; self.art = art; self.thumbnail = thumbnail
+        self.number = number; self.generated = style; self.original = art; self.art = art; self.thumbnail = thumbnail
     }
 }
 

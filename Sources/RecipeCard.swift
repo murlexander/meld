@@ -50,8 +50,9 @@ struct RecipeCard: Codable {
                    renderer: currentRenderer, macOS: "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)")
     }
 
-    init(title: String, style: CompositionStyle, art: Artwork, output: Output, hashes: SourceHashes) {
-        self.title = title; self.style = style; self.output = output
+    init(_ trial: Trial, output: Output, hashes: SourceHashes) {
+        title = trial.title; style = trial.style; self.output = output
+        let art = trial.art
         var origins: [SourceOrigin] = []
         let layers = art.layers.map { layer -> PlacedLayer in
             guard let origin = layer.image?.origin else { return PlacedLayer(settings: layer) }
@@ -79,11 +80,12 @@ struct RecipeCard: Codable {
     static func url(beside png: URL) -> URL { png.deletingPathExtension().appendingPathExtension("recipe.json") }
 
     enum Problem: LocalizedError {
-        case notARecipe, newer, source(String)
+        case notARecipe, newer, unusable, source(String)
         var errorDescription: String? {
             switch self {
             case .notARecipe: return "This isn’t a Meld recipe."
             case .newer: return "This recipe was made by a newer Meld."
+            case .unusable: return "This recipe has settings that Meld can’t use."
             case .source(let name): return "\(name) changed or can’t be found."
             }
         }
@@ -94,9 +96,39 @@ struct RecipeCard: Codable {
         decoder.dateDecodingStrategy = .iso8601
         guard let header = try? decoder.decode(Header.self, from: data) else { throw Problem.notARecipe }
         guard header.format <= Self.currentFormat else { throw Problem.newer }
+        guard header.format > 0 else { throw Problem.notARecipe }
         do { self = try decoder.decode(Self.self, from: data) }
         catch DecodingError.dataCorrupted { throw Problem.newer } // An option this version doesn't have.
         catch { throw Problem.notARecipe }
+        guard Artwork.aspects.contains(art.aspect) else { throw Problem.newer }
+        guard usable else { throw Problem.unusable }
+    }
+
+    static let maximumLayers = 200
+    /// Whether every number is finite and in a sane range. A damaged card could otherwise crash or
+    /// hang a render. The ranges are wider than the sliders, because Distortion multiplies a recipe
+    /// that may itself be a reopened, already distorted one.
+    var usable: Bool {
+        func all(_ range: ClosedRange<Double>, _ values: Double...) -> Bool { values.allSatisfy(range.contains) }
+        // Colour pickers can return values slightly outside 0...1.
+        func inks(_ inks: [Ink]) -> Bool { inks.count <= 16 && inks.allSatisfy { all(-1...2, $0.r, $0.g, $0.b) } }
+        let w = art.warp, e = art.effects, s = art.structure ?? Structure()
+        return art.layers.count <= Self.maximumLayers && sources.count <= Self.maximumLayers
+            && all(1...100_000, Double(output.width), Double(output.height)) && all(0...1, output.detail ?? 1)
+            && sources.allSatisfy { $0.bytes >= 0 && all(1...1_000_000, Double($0.width), Double($0.height)) && (1...4000).contains($0.workingMaximum) }
+            && inks([art.background])
+            && all(0...20, w.wave) && all(0.1...50, w.wavelength) && all(-100...100, w.twist) && all(-1...1, w.bulge) && all(0...1, w.pixel, w.centerX, w.centerY)
+            && all(0...4, w.saturation, w.contrast)
+            && all(0...1, e.splitX, e.splitY, e.colourMix, e.blurAmount, e.blurMix, e.grain) && all(-360...360, e.hue, e.blurAngle)
+            && (1...16).contains(e.levels) && inks(e.colours)
+            && all(0...1, s.cell, s.amount, s.reach, s.squeeze) && all(0...20, s.waves) && all(-360...360, s.angle) && inks(s.inks)
+            && art.layers.allSatisfy { placed in
+                let l = placed.settings
+                // A long panorama may be placed many canvas widths off centre.
+                return all(0...1, l.opacity, l.maskSoftness) && all(0.01...20, l.scale) && all(-1000...1000, l.x, l.y) && all(1...10, l.stretch)
+                    && all(-360...360, l.rotation, l.stretchAngle, l.maskAngle) && all(-1...2, l.maskPosition, l.maskX, l.maskY)
+                    && all(1...100, l.frequency) && (1...16).contains(l.tiles) && inks([l.ink, l.paper])
+            }
     }
 }
 
@@ -112,12 +144,14 @@ final class SourceHashes {
         known[origin] = .some(value)
         return value
     }
-    static func sha256(_ url: URL) -> String? {
+    /// Nil when `cancelled`, or when the file can't be read.
+    static func sha256(_ url: URL, cancelled: () -> Bool = { false }) -> String? {
         guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
         var hash = SHA256()
         do {
             while try autoreleasepool(invoking: {
+                if cancelled() { throw CocoaError(.userCancelled) }
                 guard let part = try file.read(upToCount: 4_000_000), !part.isEmpty else { return false }
                 hash.update(data: part); return true
             }) {}
@@ -155,10 +189,9 @@ final class RecipeReader {
         guard let expected = source.sha256 else { throw problem }
         let key = "\(expected) \(source.workingMaximum)"
         if let known = images[key] { return known }
-        var match = SourceHashes.sha256(recorded) == expected ? recorded : nil
-        if match == nil {
-            match = candidates.first { $0.lastPathComponent == recorded.lastPathComponent && SourceHashes.sha256($0) == expected }
-        }
+        // Only a regular file of the recorded size is read at all.
+        func matches(_ url: URL) -> Bool { SourceOrigin.Stamp(url)?.bytes == source.bytes && SourceHashes.sha256(url, cancelled: cancelled) == expected }
+        let match = matches(recorded) ? recorded : candidates.first { $0.lastPathComponent == recorded.lastPathComponent && matches($0) }
         guard let match, let loaded = autoreleasepool(invoking: { loader.load(match, maximum: source.workingMaximum, cancelled: cancelled) }),
               loaded.layer.image?.origin?.development == source.development else { throw problem }
         images[key] = loaded

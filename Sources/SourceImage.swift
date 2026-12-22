@@ -17,9 +17,10 @@ struct SourceOrigin: Hashable {
 
     struct Stamp: Equatable {
         let bytes: Int64, modified: Date
+        /// Nil for anything but a regular file: a device or pipe could be read for ever.
         init?(_ url: URL) {
-            guard let values = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  let size = values[.size] as? NSNumber, let date = values[.modificationDate] as? Date else { return nil }
+            guard let values = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+                  values[.type] as? FileAttributeType == .typeRegular, let size = values[.size] as? NSNumber, let date = values[.modificationDate] as? Date else { return nil }
             bytes = size.int64Value; modified = date
         }
     }

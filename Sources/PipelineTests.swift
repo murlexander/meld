@@ -176,12 +176,13 @@ enum PipelineTests {
         let outcome = TrialExporter.write(picks, into: exportFolder, cancelled: { false }) { reported.append($0) }
         check(outcome.failure == nil && outcome.exported.map(\.id) == picks.map(\.id) && reported == Array(1...8),
               "parallel export returns picks in their chosen order with steady progress")
-        let serial = Renderer()
+        // On the export's own memory target: Core Image splits the work differently on another one,
+        // which moves some halftone edge pixels by a few levels.
         var identical = true
         for trial in picks {
             let url = exportFolder.appendingPathComponent("\(trial.title).png")
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let written = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                  let expected = serial.render(trial.art, longEdge: 2400), written.width == expected.width, written.height == expected.height
+                  let expected = Renderer.renderAlone(trial.art, longEdge: 2400), written.width == expected.width, written.height == expected.height
             else { identical = false; continue }
             let difference = meanDifference(rgba(written), rgba(expected))
             if difference.max > 1 { identical = false }

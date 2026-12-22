@@ -167,7 +167,11 @@ extension Warp: Codable {
         centerX = try c.value(.centerX, d.centerX); centerY = try c.value(.centerY, d.centerY)
     }
 }
+/// "1 pick", "2 picks".
+func counted(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
+
 struct Artwork: Equatable {
+    static let aspects = ["Square", "Portrait", "Landscape"]
     var layers: [Layer] = [] // bottom to top
     var warp = Warp()
     var effects = Effects()
@@ -230,6 +234,8 @@ struct Artwork: Equatable {
     @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Seeds new sets and variations. The benchmark fixes it so its runs repeat the same work.
     @ObservationIgnored var nextSeed: () -> UInt64 = { UInt64.random(in: 0...UInt64.max) }
+    /// Full-size export rendering, which tests replace to make a pick fail.
+    @ObservationIgnored var renderExport: (Artwork, Int) -> CGImage? = Renderer.renderAlone
     @ObservationIgnored private var nextTrialNumber = 1
     @ObservationIgnored private var nextGroupID = 1
     @ObservationIgnored private var setCount = 0
@@ -277,7 +283,8 @@ struct Artwork: Equatable {
     private let queue = DispatchQueue(label: "Meld.render", qos: .userInitiated)
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var previewVisit = 0
-    let renderer = Renderer()
+    /// The 100% view renders at 2400 pixels, where a structure needs more than the usual target.
+    let renderer = Renderer(memoryTarget: 256)
     private let batchRenderer = Renderer()
     /// Exports, copies and drags render full size on a context of their own (`Renderer.renderAlone`).
     private let exportQueue = DispatchQueue(label: "Meld.export", qos: .userInitiated)
@@ -1011,6 +1018,8 @@ struct Artwork: Equatable {
         surpriseRevision += 1; status = trial.title
     }
     var activeTrial: Trial? { trials.first { $0.id == activeTrialID } }
+    /// The open preview's title with its current, not yet stored, adjustments.
+    var activeTitle: String? { activeTrial.map { var trial = $0; trial.art = art; return trial.title } }
     func setRefinement(_ key: String, value: Double) {
         guard let original = activeTrial?.original, value.isFinite, ["distortion", "pattern", "colour"].contains(key) else { return }
         let previous = key == "distortion" ? refinement.distortion : key == "colour" ? refinement.colour : refinement.pattern
@@ -1073,23 +1082,20 @@ struct Artwork: Equatable {
             // A fixed locale keeps the 24-hour folder name regardless of the user's clock setting.
             formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
             let folder = parent.appendingPathComponent("Meld picks \(formatter.string(from: Date())) \(UUID().uuidString.prefix(6))", isDirectory: true)
-            var completed = 0
+            var outcome = TrialExporter.Outcome()
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
                 // A few picks render and encode at once; the contact sheet keeps their chosen order.
-                let outcome = TrialExporter.write(chosen, into: folder, size: size, cancelled: { task.cancelled }) { progress in
+                outcome = TrialExporter.write(chosen, into: folder, size: size, render: self.renderExport, cancelled: { task.cancelled }) { progress in
                     DispatchQueue.main.async { self.trialExportProgress = progress }
                 }
-                let exported = outcome.exported
-                completed = exported.count
                 if let failure = outcome.failure { throw failure }
-                if completed > 0, let contact = TrialGenerator.contactSheet(exported) {
-                    try contact.write(to: folder.appendingPathComponent("Contact sheet.png"), options: .withoutOverwriting)
-                }
+                if let contact = TrialGenerator.contactSheet(outcome.exported) { try TrialExporter.save(contact, to: folder.appendingPathComponent("Contact sheet.png")) }
+                let completed = outcome.exported.count, large = size == .large ? completed - outcome.unavailable.count : 0
                 DispatchQueue.main.async {
                     self.exportingTrials = false
-                    var status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(completed) preview\(completed == 1 ? "" : "s")"
-                    if size == .large { status += " at \(size.rawValue) px" }
+                    var status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(counted(completed, "preview"))"
+                    if large > 0 { status += "\(large < completed ? ", \(large)" : "") at \(size.rawValue) px" }
                     status += " in \(folder.lastPathComponent)"
                     if outcome.enlarged > 0 { status += " · \(outcome.enlarged) \(outcome.enlarged == 1 ? "is" : "are") enlarged beyond the photos’ own pixels" }
                     if outcome.lockedRecipes > 0 {
@@ -1097,15 +1103,14 @@ struct Artwork: Equatable {
                     }
                     self.status = status
                     self.trialMessage = self.status
-                    let names = Set(outcome.unavailable).sorted()
-                    if !names.isEmpty {
-                        self.error = "\(outcome.unavailable.count) of \(completed) picks \(outcome.unavailable.count == 1 ? "was" : "were") saved at 2400 px because the photos changed or can’t be read: \(names.prefix(3).joined(separator: ", "))\(names.count > 3 ? " and \(names.count - 3) more" : "")."
-                    }
+                    if let problems = outcome.problems { self.error = problems }
                 }
             } catch {
                 DispatchQueue.main.async {
                     self.exportingTrials = false
-                    self.error = "Couldn’t finish exporting picks: \(error.localizedDescription). \(completed) PNGs were saved in \(folder.lastPathComponent)."
+                    let saved = outcome.exported.count, reason = error.localizedDescription
+                    self.error = "Couldn’t finish exporting picks: \(reason)\(reason.hasSuffix(".") ? "" : ".") \(counted(saved, "PNG")) \(saved == 1 ? "was" : "were") saved in \(folder.lastPathComponent)."
+                        + (outcome.problems.map { " " + $0 } ?? "")
                 }
             }
         }
@@ -1113,7 +1118,7 @@ struct Artwork: Equatable {
     func cancelTrialExport() { trialExportJob.cancel() }
     func export() {
         let p = NSSavePanel(); p.allowedContentTypes = [.png]
-        p.nameFieldStringValue = "Meld \(activeTrial?.title ?? "image").png"
+        p.nameFieldStringValue = "Meld \(activeTitle ?? "image").png"
         p.message = "Export this preview as a PNG with its recipe"
         let picker = ExportSize.picker(selected: exportSize)
         p.accessoryView = picker.view
@@ -1124,15 +1129,20 @@ struct Artwork: Equatable {
         } else if p.runModal() == .OK, let url = p.url { export(to: url, size: rememberExportSize(picker.popup)) }
     }
     func export(to url: URL, size: ExportSize = .standard) {
-        guard !exporting, let trial = activeTrial else { return }
-        exporting = true; let snapshot = art
+        guard !exporting, var trial = activeTrial else { return }
+        trial.art = art
+        // The save panel asked about this PNG only if it was already there.
+        let snapshot = trial, replacing = FileManager.default.fileExists(atPath: url.path), render = renderExport
+        exporting = true
         exportQueue.async { [weak self] in
             guard let self else { return }
             do {
-                let written = try autoreleasepool { try TrialExporter.write(trial, art: snapshot, to: url, size: size, options: .atomic, cancelled: { false })! }
+                let written = try autoreleasepool { try TrialExporter.write(snapshot, to: url, size: size, replacing: replacing, render: render, cancelled: { false })! }
                 DispatchQueue.main.async {
                     self.exporting = false
+                    let renamed = written.unavailable == nil && written.url.lastPathComponent != url.lastPathComponent
                     self.status = "Exported \(written.url.lastPathComponent)"
+                        + (renamed ? ", because \(RecipeCard.url(beside: url).lastPathComponent) already exists" : "")
                         + (written.enlarged ? " at \(size.rawValue) px · enlarged beyond the photos’ own pixels" : "")
                         + (written.card.canReopen ? "" : " · its recipe can’t be reopened because the photos changed")
                     if let name = written.unavailable {

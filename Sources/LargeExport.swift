@@ -43,7 +43,9 @@ enum LargeExport {
             let target = min(Int(need.rounded(.up)), max(origin.nativeWidth, origin.nativeHeight), decodeLimit)
             // A loader per photograph: a shared one kept its RAW buffers and added about 1 GB to the peak.
             guard origin.unchanged, let detailed = autoreleasepool(invoking: { MaterialLoader().load(url, maximum: target) })?.layer.image,
-                  detailed.origin?.development == origin.development else { throw Problem.unavailable(url.lastPathComponent) }
+                  detailed.origin?.development == origin.development,
+                  // It may have changed again while it was decoded.
+                  detailed.origin?.bytes == origin.bytes, detailed.origin?.modified == origin.modified else { throw Problem.unavailable(url.lastPathComponent) }
             for i in result.layers.indices where result.layers[i].image === image { result.layers[i].image = detailed }
         }
         return result

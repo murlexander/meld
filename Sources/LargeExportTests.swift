@@ -33,7 +33,7 @@ enum LargeExportTests {
             let art = TrialGenerator.compose(solids, style: style, aspect: aspect, seed: UInt64(s * 10 + p), plan: plan)
             if TrialTests.reveals(art, render: { Renderer.renderAlone($0, longEdge: 4800)! }) { gaps.append("\(style.rawValue) \(aspect) plan \(p)") }
         }}
-        // CIPixellate leaves gaps above 2400 pixels, depending on the block size and centre.
+        // Blocks use a reduced copy above 2400 pixels; check its edges for several sizes and centres.
         for (k, aspect) in shapes.enumerated() { for seed in 1...4 {
             let art = TrialGenerator.compose(solids, style: .blocks, aspect: aspect, seed: UInt64(k * 10 + seed), plan: StagePlan())
             if TrialTests.reveals(art, render: { Renderer.renderAlone($0, longEdge: 4800)! }) { gaps.append("Blocks \(aspect) seed \(seed)") }
@@ -116,20 +116,41 @@ enum LargeExportTests {
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: photos["lines-0.png"]!.path)
         try FileManager.default.removeItem(at: photos["lines-2.png"]!)
         let broken = Array(studio.trials.filter { uses("lines-0.png")($0) || uses("lines-2.png")($0) }.prefix(2))
-        let intact = studio.trials.first { !uses("lines-0.png")($0) && !uses("lines-2.png")($0) }
-        let mixed = try export(broken + (intact.map { [$0] } ?? []), "mixed")
+        // Every preview uses at least two of the three photographs, so the intact pick is cut down to one.
+        var intact = studio.trials.first { trial in uses("lines-1.png")(trial) && !broken.contains { $0.id == trial.id } }!
+        intact.art.layers.removeAll { $0.sourcePath?.hasSuffix("lines-1.png") != true }
+        intact.art.effects.grain = 0.3 // The largest file by far, for the full disk below.
+        let mixed = try export(broken + [intact], "mixed")
         check(broken.allSatisfy { trial in
             guard let url = mixed["\(trial.title) (2400 px).png"], mixed["\(trial.title).png"] == nil, mixed["\(trial.title) (2400 px).recipe.json"] != nil else { return false }
             let expected = Renderer.renderAlone(trial.art, longEdge: 2400)!, w = expected.width, h = expected.height
             return max(w, h) == 2400 && image(url).width == w && rgba(image(url), w, h) == rgba(expected, w, h)
         }, "a pick whose photograph changed or is missing is saved at 2400 pixels from memory, with the size in its name")
-        check(studio.error?.contains("2 of \(broken.count + (intact == nil ? 0 : 1)) picks were saved at 2400 px") == true && studio.error?.contains("lines-") == true,
+        check(studio.error?.contains("2 of 3 picks were saved at 2400 px") == true && studio.error?.contains("lines-") == true,
               "one message names the photographs that kept picks at 2400 pixels")
+        check(studio.status.hasPrefix("Exported 3 previews, 1 at 4800 px in ") && image(mixed["\(intact.title).png"]!).width == 4800, "the status counts only the pictures saved at 4800 pixels")
+        // A disk that fills up: the large picture no longer fits, so writing it stops the export.
+        do {
+            let sizes = try mixed.values.map { try Data(contentsOf: $0).count }.sorted()
+            var limit = rlimit(); getrlimit(RLIMIT_FSIZE, &limit)
+            let unlimited = limit.rlim_cur
+            signal(SIGXFSZ, SIG_IGN); limit.rlim_cur = rlim_t(sizes[sizes.count - 2] + 1000); setrlimit(RLIMIT_FSIZE, &limit)
+            studio.error = nil
+            let full = Result { try export(broken + [intact], "full") }
+            limit.rlim_cur = unlimited; setrlimit(RLIMIT_FSIZE, &limit)
+            let left = try full.get()
+            check(left.count == broken.count * 2 && !left.keys.contains("\(intact.title).png"), "a picture that no longer fits on the disk leaves no partial file \(left.keys.sorted())")
+            check(studio.error?.hasPrefix("Couldn’t finish exporting picks") == true && studio.error?.contains("\(broken.count) PNGs were saved in") == true
+                  && studio.error?.contains("were saved at 2400 px because") == true, "a failed export still says which picks were saved at 2400 pixels")
+        }
         studio.error = nil
         studio.openTrial(broken[0].id)
         studio.export(to: root.appendingPathComponent("Single.png"), size: .large); wait { !studio.exporting }
         check(studio.error != nil && FileManager.default.fileExists(atPath: root.appendingPathComponent("Single (2400 px).png").path)
               && !FileManager.default.fileExists(atPath: root.appendingPathComponent("Single.png").path), "a single export falls back in the same way")
+        studio.export(to: root.appendingPathComponent("Single.png"), size: .large); wait { !studio.exporting }
+        check(studio.error?.contains("Single (2400 px) 2.png") == true && FileManager.default.fileExists(atPath: root.appendingPathComponent("Single (2400 px) 2.recipe.json").path),
+              "a repeated fallback takes the next free name")
         studio.error = nil; studio.showTrials()
         for (name, url) in photos { try originals[name]!.write(to: url) }
 

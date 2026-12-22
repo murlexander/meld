@@ -17,8 +17,8 @@ enum StructureTests {
         }
         func step(_ p: [UInt8], _ a: Int, _ b: Int) -> Int { max(abs(Int(p[a]) - Int(p[b])), abs(Int(p[a + 1]) - Int(p[b + 1])), abs(Int(p[a + 2]) - Int(p[b + 2]))) }
         // Photographs with soft shapes of several sizes, so each geometry has something to rebuild.
-        let materials = (0..<3).map { i -> PreparedMaterial in
-            let c = Renderer.canvas(w: 900, h: 700)!
+        func photographs(scale: Double = 1) -> [PreparedMaterial] { (0..<3).map { i -> PreparedMaterial in
+            let c = Renderer.canvas(w: Int(900 * scale), h: Int(700 * scale))!; c.scaleBy(x: scale, y: scale)
             c.drawLinearGradient(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [Ink(0.08, 0.15 + Double(i) * 0.1, 0.3).cg, Ink(0.95, 0.75, 0.6 - Double(i) * 0.2).cg] as CFArray, locations: [0, 1])!,
                                  start: .zero, end: CGPoint(x: 900, y: 700), options: [])
             var random = RecipeRandom(seed: UInt64(i + 1))
@@ -28,7 +28,8 @@ enum StructureTests {
                 c.fillEllipse(in: CGRect(x: random.value(-50...850), y: random.value(-50...650), width: size, height: size * random.value(0.4...1.6)))
             }
             return PreparedMaterial(Layer(name: "shapes \(i)", material: .image, image: SourceImage(c.makeImage()!), sourcePath: "/structures/\(i)"))
-        }
+        }}
+        let materials = photographs()
 
         // Distinct: with the same photographs, seed and no stages, a structured picture is far from
         // every other style, and its structure changes it. A mosaic keeps the average colour of
@@ -112,6 +113,17 @@ enum StructureTests {
             complete = complete && Renderer.renderAlone(art, longEdge: 2400) != nil
         }
         check(complete, "halftones over waves and blur render at 2400 pixels")
+        // A structure added by hand to a core style, with every combination of its stages and
+        // photographs of the usual working size. At the usual memory target about one in five of
+        // these renders with slits failed.
+        let large = photographs(scale: 8.0 / 3)
+        var failed: [String] = []
+        for (k, plan) in TrialGenerator.plans(count: 36, seed: 1).enumerated() { for kind in [StructureKind.slits, .mosaic, .halftone] where kind == .slits || k % 6 == 0 {
+            var art = TrialGenerator.compose(large, style: CompositionStyle.core[k % 5], aspect: Artwork.aspects[k % 3], seed: UInt64(k), plan: plan)
+            art.structure = .starting(kind, palette: materials[0].colours)
+            if autoreleasepool(invoking: { Renderer.renderAlone(art, longEdge: 2400) }) == nil { failed.append("\(kind) \(k)") }
+        }}
+        check(failed.isEmpty, "structures added by hand to core styles render at 2400 pixels \(failed)")
 
         // Controls: 0 turns the structure off, 100% restores the recipe, and variations keep it.
         var controls = true, varied = true

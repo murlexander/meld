@@ -542,7 +542,7 @@ private struct RefinementToolbar: View, Equatable {
     private struct Title: View {
         var studio: Studio
         var body: some View {
-            Text(studio.activeTrial?.title ?? "Meld").font(.subheadline).foregroundStyle(.secondary)
+            Text(studio.activeTitle ?? "Meld").font(.subheadline).foregroundStyle(.secondary)
         }
     }
     private struct Neighbours: View {
