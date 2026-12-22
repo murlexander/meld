@@ -16,12 +16,14 @@ private typealias AppState<Value> = SwiftUI.State<Value>
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @AppState private var studio: Studio
     init() {
+        if let command = CommandTool.requested { CommandTool.run(command) }
         if CommandLine.arguments.contains("--self-test") { SelfTest.run(); exit(0) }
         if CommandLine.arguments.contains("--session-child") { SessionChild.run() }
         if CommandLine.arguments.contains("--benchmark") { Benchmark.run() }
         if CommandLine.arguments.contains("--ui-snapshot") { UISnapshot.run() }
         if CommandLine.arguments.contains("--ui-benchmark") { UIBenchmark.run() }
         let isolated = CommandLine.arguments.contains("--ui-test")
+        if !isolated { CommandTool.refuseUnknownOption() }
         let model = Studio(restoreSource: !isolated, starter: false, session: isolated ? nil : SessionStore(SessionStore.standard))
         if isolated, let i = CommandLine.arguments.firstIndex(of: "--ui-test-source"), i+1 < CommandLine.arguments.count {
             model.setSourceFolder(URL(fileURLWithPath: CommandLine.arguments[i+1]), scan: false)

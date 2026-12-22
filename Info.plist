@@ -22,6 +22,8 @@
 	<string>8</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>MeldCommandLine</key>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
