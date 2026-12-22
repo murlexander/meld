@@ -26,15 +26,16 @@ final class CommandOutput {
     struct Origin: Codable { let command: String, status: CommandTool.Status, from: String?, seed: UInt64?, contactSheet: String?, arguments: [String]? }
 
     var report: Report
-    private let folder: URL, staging: URL, created: Bool
+    private let folder: URL, staging: URL
+    /// The folder this command writes in, for ending early.
+    nonisolated(unsafe) private(set) static var claimed: (folder: URL, staging: URL, created: Bool)?
     private let hashes = SourceHashes()
     private let renderer = Renderer()
     private var cells: [(number: Int, style: String, image: CGImage)] = []
     private var lastProgress = Date()
-    private var prepared = false
     /// A file couldn't be written, for example on a full disk, so nothing more is tried.
     private var halted = false
-    private var stopped: Bool { halted || CommandTool.stop.cancelled }
+    var stopped: Bool { halted || CommandTool.stop.cancelled }
 
     /// `photographs` are the folders that nothing may be written in.
     init(_ options: CommandTool.Options, size: String, from: URL?, photographs: [URL]) throws {
@@ -46,11 +47,30 @@ final class CommandOutput {
             throw CommandTool.Failure.use("--out is inside \(inside.path), which holds the photographs, and Meld never writes there. Choose a folder somewhere else.")
         }
         let files = FileManager.default
-        created = !files.fileExists(atPath: folder.path)
-        if !created {
+        let created = !files.fileExists(atPath: folder.path)
+        func checkEmpty() throws {
             guard let contents = try? files.contentsOfDirectory(atPath: folder.path) else { throw CommandTool.Failure.use("\(folder.path) isn’t a folder that can be read. Choose a new one.") }
-            guard contents.allSatisfy({ $0 == ".DS_Store" }) else { throw CommandTool.Failure.use("\(folder.path) isn’t empty, and Meld never overwrites. Choose a new folder.") }
+            guard contents.allSatisfy({ [".DS_Store", staging.lastPathComponent].contains($0) }) else { throw CommandTool.Failure.use("\(folder.path) isn’t empty, and Meld never overwrites. Choose a new folder.") }
         }
+        if !created { try checkEmpty() }
+        do { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+        catch { throw CommandTool.Failure.use("--out can’t be used. \(error.localizedDescription)") }
+        // Only one command can make this folder. Another one may have started and finished since the
+        // first look, so look again once it is made.
+        guard mkdir(staging.path, 0o755) == 0 else {
+            throw CommandTool.Failure.use(errno == EEXIST ? "Another command is writing in \(folder.path), or one was killed there. Choose a new folder." : "Nothing can be written in \(folder.path): \(String(cString: strerror(errno))).")
+        }
+        Self.claimed = (folder, staging, created)
+        try checkEmpty()
+    }
+    /// Removes the unfinished files, and the folder too if this command made it and it is empty.
+    /// Returns whether any picture was finished.
+    nonisolated static func release() -> Bool {
+        guard let claimed else { return false }
+        try? FileManager.default.removeItem(at: claimed.staging)
+        let made = FileManager.default.fileExists(atPath: claimed.folder.appendingPathComponent("set.json").path)
+        if claimed.created, !made { rmdir(claimed.folder.path) } // Only ever removes an empty folder.
+        return made
     }
     /// The folder among `folders` that is `url` or contains it. Files are compared by identity, so links
     /// and upper or lower case make no difference.
@@ -104,13 +124,13 @@ final class CommandOutput {
         let name = String(format: "%02d", trial.number) + "-" + trial.style.rawValue.lowercased()
         let png = staging.appendingPathComponent(name + ".png")
         do {
-            try prepare()
             let image: CGImage, card: RecipeCard
             if let size = Int(report.size).flatMap(ExportSize.init) {
                 guard let written = try TrialExporter.write(trial, to: png, size: size, replacing: false, hashes: hashes, cancelled: { CommandTool.stop.cancelled }) else { return }
                 if let photo = written.unavailable {
-                    // Its smaller stand-in belongs to an app export, where someone reads the message.
-                    try? FileManager.default.removeItem(at: written.url); try? FileManager.default.removeItem(at: RecipeCard.url(beside: written.url))
+                    // Its smaller stand-in belongs to an app export, where someone reads the message. Here
+                    // it stays with the unfinished files.
+                    if let gone = Self.gone(trial) { return lost(gone) }
                     report.problems.append(Problem(file: from?.path ?? png.lastPathComponent, why: "\(photo) changed while the picture was made. Run the command again."))
                     return
                 }
@@ -123,6 +143,7 @@ final class CommandOutput {
                 try TrialExporter.save(data, to: png)
                 try TrialExporter.save(card.data(), to: RecipeCard.url(beside: png))
             }
+            if !card.canReopen, let gone = Self.gone(trial) { return lost(gone) }
             let recipe = RecipeCard.url(beside: png)
             // The card first, so that a picture never appears without one.
             try publish(recipe); try publish(png)
@@ -135,6 +156,14 @@ final class CommandOutput {
             halted = !(error is TrialExporter.RenderFailure)
             report.problems.append(Problem(file: from?.path ?? png.lastPathComponent, why: error.localizedDescription + (halted ? " Meld stopped there." : "")))
         }
+    }
+    /// A photograph that isn't where it was, or nil.
+    private static func gone(_ trial: Trial) -> String? { trial.art.layers.compactMap { $0.origin?.path }.first { SourceOrigin.Stamp(URL(fileURLWithPath: $0)) == nil } }
+    /// Says once that the photographs went away, and stops, because the other pictures need them too.
+    func lost(_ path: String) {
+        guard !halted else { return }
+        halted = true
+        report.problems.append(Problem(file: path, why: "This photograph is gone, or its drive was disconnected. Meld stopped there. Put it back and run the command again with another --out."))
     }
     /// Settings that were ignored, and a card from another version.
     func note(_ recipe: CommandRecipe) {
@@ -149,13 +178,6 @@ final class CommandOutput {
 
     // MARK: Files
 
-    private func prepare() throws {
-        if prepared { return }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // Fails when another command is already writing here.
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
-        prepared = true
-    }
     private func publish(_ file: URL) throws {
         let target = folder.appendingPathComponent(file.lastPathComponent)
         if renamex_np(file.path, target.path, UInt32(RENAME_EXCL)) == 0 { return }
@@ -176,9 +198,6 @@ final class CommandOutput {
     func finish(or reason: String = "") throws -> Never {
         let interrupted = CommandTool.stop.cancelled
         guard !report.pictures.isEmpty else {
-            // Nothing was made, so nothing stays.
-            if prepared { try? FileManager.default.removeItem(at: staging) }
-            if created { rmdir(folder.path) } // Only ever removes an empty folder.
             throw CommandTool.Failure(message: interrupted ? "Stopped before the first picture." : ([reason] + report.problems.map(\.why)).filter { !$0.isEmpty }.joined(separator: " "))
         }
         if let sheet = Self.sheet(cells) {
@@ -191,7 +210,7 @@ final class CommandOutput {
             report.problems.append(Problem(file: "set.json", why: error.localizedDescription))
             if report.status == .done { report.status = .partial }
         }
-        try? FileManager.default.removeItem(at: staging)
+        _ = Self.release()
         for problem in report.problems { CommandTool.say("\(problem.file): \(problem.why)") }
         CommandTool.say("\(interrupted ? "Stopped. " : "")\(counted(report.pictures.count, "picture")) in \(folder.path)")
         var answer = report; answer.arguments = nil

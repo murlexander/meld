@@ -22,7 +22,9 @@ enum CommandTool {
     /// Set by Ctrl-C and by a request to end.
     static let stop = CancellableJob()
     private static var signals: [DispatchSourceSignal] = []
-    private static var output: Int32 = 1
+    nonisolated(unsafe) private static var output: Int32 = 1
+    /// Taken by whoever prints the answer, and never given back, so there is only one.
+    nonisolated private static let answering = NSLock()
 
     /// The command, or nil for a normal launch and for the `--` modes that test Meld.
     static var requested: [String]? {
@@ -39,16 +41,23 @@ enum CommandTool {
     }
 
     static func run(_ arguments: [String]) -> Never {
+        // A caller may have closed these. The next file opened would take their place and receive the text.
+        for descriptor in Int32(0)...2 where fcntl(descriptor, F_GETFD) == -1 {
+            let null = open("/dev/null", O_RDWR)
+            if null >= 0, null != descriptor { dup2(null, descriptor); close(null) }
+        }
         // Anything a system framework prints goes to standard error, so the JSON stays alone.
         output = dup(1); dup2(2, 1)
         signal(SIGPIPE, SIG_IGN) // Whoever read the progress may be gone; the pictures still matter.
+        let command = arguments[0]
         for number in [SIGINT, SIGTERM, SIGHUP] {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            source.setEventHandler { [stop] in stop.cancel() }
+            source.setEventHandler { [stop] in
+                if stop.cancelled { endAtOnce(command) } else { stop.cancel() }
+            }
             source.resume(); signals.append(source)
         }
-        let command = arguments[0]
         do {
             if arguments.dropFirst().contains(where: { $0 == "--help" || $0 == "-h" }) { try help([command]) }
             switch command {
@@ -61,13 +70,21 @@ enum CommandTool {
             default: throw Failure.use("“\(command)” is not a command. The commands are \(CommandHelp.commands.joined(separator: ", ")).")
             }
         } catch {
+            _ = CommandOutput.release()
             let failure = error as? Failure ?? Failure(message: error.localizedDescription)
-            struct Answer: Encodable { let command: String, status: Status, error: String }
             say(failure.message + (failure.status == .wrongUse ? " Run `meld help\(CommandHelp.commands.contains(command) ? " " + command : "")`." : ""))
-            finish(Answer(command: command, status: failure.status, error: failure.message), failure.status)
+            finish(Refusal(command: command, status: failure.status, error: failure.message), failure.status)
         }
     }
-    static func finish(_ answer: some Encodable, _ status: Status, any made: Bool = false) -> Never {
+    private struct Refusal: Encodable { let command: String, status: Status, error: String; var folder: String? }
+    /// For a second request to stop, while the first waits for a picture or a photograph.
+    nonisolated private static func endAtOnce(_ command: String) {
+        let folder = CommandOutput.claimed?.folder.path, made = CommandOutput.release()
+        finish(made ? Refusal(command: command, status: .unfinished, error: "Stopped at once, so there is no contact sheet. set.json lists the finished pictures.", folder: folder)
+               : Refusal(command: command, status: .failed, error: "Stopped before the first picture."), made ? .unfinished : .failed, any: made)
+    }
+    nonisolated static func finish(_ answer: some Encodable, _ status: Status, any made: Bool = false) -> Never {
+        answering.lock()
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; encoder.dateEncodingStrategy = .iso8601
         let data = ((try? encoder.encode(answer)) ?? Data("{\"status\":\"failed\"}".utf8)) + Data("\n".utf8)
         try? FileHandle(fileDescriptor: output).write(contentsOf: data)
@@ -134,7 +151,14 @@ enum CommandTool {
             return URL(fileURLWithPath: path)
         }
     }
-    private static func isFolder(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+    /// The folder at `url`, or the one that a link there leads to. Nil when it isn't a folder.
+    static func folder(_ url: URL) -> URL? {
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue else { return nil }
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil, let real = realpath(url.path, nil) else { return url }
+        defer { free(real) }
+        return URL(fileURLWithPath: String(cString: real), isDirectory: true)
+    }
 
     // MARK: Commands
 
@@ -148,9 +172,9 @@ enum CommandTool {
     }
 
     private static func make(_ options: Options) throws -> Never {
-        let folder = try options.path("folder of photographs"), seed = try options.seed(), size = try options.choice("size", sizes, "preview")
+        let given = try options.path("folder of photographs"), seed = try options.seed(), size = try options.choice("size", sizes, "preview")
         let count = Int(try options.whole("count", 1...48) ?? 36), format = try options.choice("format", Artwork.aspects.map { $0.lowercased() }, "square")
-        guard isFolder(folder) else { throw Failure.use("\(folder.path) is not a folder.") }
+        guard let folder = folder(given) else { throw Failure.use("\(given.path) is not a folder.") }
         let output = try CommandOutput(options, size: size, from: folder, photographs: [folder])
         let scan: MaterialScan
         do { scan = try MaterialLoader.scan(folder, cancelled: { stop.cancelled }) }
@@ -165,8 +189,13 @@ enum CommandTool {
         settle(studio) { !studio.materialsBusy }
         studio.makeTrials(count: count)
         output.write(from: studio, count: count, seed: seed) { studio.trials }
-        output.report.problems += studio.unreadablePhotos.map { .init(file: $0.path, why: "It couldn’t be opened, so other photographs were used. macOS may not support this file.") }
-        try output.finish(or: !studio.trials.isEmpty ? "" : "None of the photographs that Meld tried could be opened. macOS may not support them, so try JPEG or TIFF copies.")
+        let (there, gone) = (studio.unreadablePhotos.filter { SourceOrigin.Stamp($0) != nil }, studio.unreadablePhotos.first { SourceOrigin.Stamp($0) == nil })
+        output.report.problems += there.map { .init(file: $0.path, why: "It couldn’t be opened, so other photographs were used. macOS may not support this file.") }
+        if let gone {
+            if output.report.pictures.count < count { output.lost(gone.path) }
+            else { output.report.problems.append(.init(file: gone.path, why: "It is gone, so other photographs were used.")) }
+        }
+        try output.finish(or: !studio.trials.isEmpty || gone != nil ? "" : "None of the photographs that Meld tried could be opened. macOS may not support them, so try JPEG or TIFF copies.")
     }
 
     private static func vary(_ options: Options) throws -> Never {
@@ -221,12 +250,18 @@ enum CommandTool {
         let numbers = cards.compactMap(\.card.number), keep = numbers.count == cards.count && Set(numbers).count == cards.count
         say("Rendering \(counted(cards.count, "picture")) at \(size == "preview" ? "preview size" : "\(size) pixels").")
         var reader = RecipeReader(folder: nil, cancelled: { stop.cancelled })
-        for (i, (file, card)) in cards.enumerated() where !stop.cancelled {
+        let present = cards.map { $0.card.sources.filter { SourceOrigin.Stamp($0) != nil } }
+        for (i, (file, card)) in cards.enumerated() where !output.stopped {
             // A reader keeps every photograph it has read, so memory needs a new one now and then.
             if i % 12 == 0 { reader = RecipeReader(folder: nil, cancelled: { stop.cancelled }) }
             output.note(card)
             do { try autoreleasepool { output.write(card.trial(try card.artwork(reader), number: keep ? numbers[i] : i + 1), from: file) } }
-            catch let failure as Failure { if !stop.cancelled { output.report.problems.append(.init(file: file.path, why: failure.message)) } }
+            catch let failure as Failure {
+                if stop.cancelled { break }
+                // Gone since the start, unlike a photograph that was missing all along.
+                if let gone = present[i].first(where: { SourceOrigin.Stamp($0) == nil }) { output.lost(gone.path) }
+                else { output.report.problems.append(.init(file: file.path, why: failure.message)) }
+            }
             output.progress(of: cards.count)
         }
         try output.finish()
@@ -254,8 +289,8 @@ enum CommandTool {
         }
         let url = try options.path("recipe or folder")
         var answer = Answer(path: url.standardized.path), files = [url]
-        if isFolder(url) {
-            files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+        if let folder = folder(url) {
+            files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
                 .filter { $0.lastPathComponent.hasSuffix(".recipe.json") && !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.path < $1.path }
             answer.madeBy = CommandOutput.origin(of: url)
             guard !files.isEmpty else { throw Failure(message: "There are no recipes in \(url.path).") }
@@ -269,8 +304,9 @@ enum CommandTool {
                 }
                 answer.pictures.append(Picture(recipe: file.lastPathComponent, picture: FileManager.default.fileExists(atPath: picture.path) ? card.output.file : nil,
                     title: card.title, style: card.style.rawValue, format: card.art.aspect.lowercased(), width: card.output.width, height: card.output.height,
-                    contrast: Int((card.art.warp.contrast * 100).rounded()), canRender: card.sources.allSatisfy { states[$0.path] == .found && $0.sha256 != nil },
+                    contrast: Int((card.art.warp.contrast * 100).rounded()), canRender: recipe.misplaced == nil && card.sources.allSatisfy { states[$0.path] == .found },
                     meld: card.app.version, exported: card.exported))
+                if let misplaced = recipe.misplaced { answer.problems.append(.init(file: file.path, why: misplaced)) }
                 if !recipe.unknown.isEmpty { answer.problems.append(.init(file: file.path, why: recipe.unknownText)) }
             } catch let failure as Failure { answer.problems.append(.init(file: file.path, why: failure.message)) }
         }
@@ -295,7 +331,10 @@ struct CommandRecipe {
     init(_ file: URL) throws {
         self.file = file
         do { card = try RecipeCard(contentsOf: file) }
-        catch { throw CommandTool.Failure(message: Self.reason(file).map { "Meld can’t use this recipe. " + $0 } ?? error.localizedDescription) }
+        catch {
+            let reason = Self.reason(file) // Stopped, it doesn't know.
+            throw CommandTool.Failure(message: CommandTool.stop.cancelled ? "Stopped." : reason.map { "Meld can’t use this recipe. " + $0 } ?? error.localizedDescription)
+        }
         func keys(_ value: Any, _ path: String) -> [String] {
             if let list = value as? [Any] { return list.enumerated().flatMap { keys($1, "\(path).\($0)") } }
             guard let dictionary = value as? [String: Any] else { return [path] }
@@ -307,8 +346,31 @@ struct CommandRecipe {
     var unknownText: String { "Meld doesn’t have \(unknown.prefix(5).joined(separator: ", ")), so \(unknown.count == 1 ? "it was" : "they were") ignored. Check the spelling." }
     /// The number in the title, as in `07 · Flow`.
     var number: Int? { Int(card.title.prefix { $0.isNumber }).flatMap { (1...9999).contains($0) ? $0 : nil } }
-    var folders: [URL] { Set(card.sources.map { ($0.path as NSString).deletingLastPathComponent }).map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    var sources: [URL] { card.sources.map { URL(fileURLWithPath: $0.path) } }
+    /// The folders that hold the photographs: the one right above each, and the ones the recipe's set was
+    /// made from, found through the `set.json` files that lead back to it.
+    var folders: [URL] {
+        struct Made: Decodable { struct Picture: Decodable { let from: String? }; let from: String?, pictures: [Picture] }
+        var found = Set(sources.map { $0.deletingLastPathComponent() }), seen: Set<URL> = [], next = [file.standardized.deletingLastPathComponent()]
+        while let folder = next.popLast() {
+            guard seen.insert(folder).inserted, let data = try? Data(contentsOf: folder.appendingPathComponent("set.json")),
+                  let made = try? JSONDecoder().decode(Made.self, from: data) else { continue }
+            for from in Set([made.from] + made.pictures.map(\.from)).compactMap({ $0 }) {
+                let url = URL(fileURLWithPath: from)
+                if CommandTool.folder(url) != nil { found.insert(url) } else { next.append(url.deletingLastPathComponent()) }
+            }
+        }
+        return Array(found)
+    }
+    /// A photograph's layer that doesn't say which photograph, or nil.
+    var misplaced: String? {
+        for (i, layer) in card.art.layers.enumerated() where layer.settings.material == .image && !(layer.source.map(card.sources.indices.contains) ?? false) {
+            return "art.layers.\(i) (\(layer.settings.name)) has \(layer.source.map { "source \($0)" } ?? "no source"), but the recipe has \(counted(card.sources.count, "photograph")), counted from 0."
+        }
+        return nil
+    }
     var unavailable: String {
+        if let misplaced { return "This recipe can’t be rendered. " + misplaced }
         let bad = card.sources.map { ($0.path, Self.state($0)) }.filter { $0.1 != .found }
         guard !bad.isEmpty else { return "This recipe couldn’t be rendered." }
         return "This recipe needs exactly the same photographs again: " + bad.map { "\($0.0) (\($0.1.rawValue))" }.joined(separator: ", ")
@@ -338,8 +400,15 @@ struct CommandRecipe {
             let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
             return try decoder.decode(RecipeCard.self, from: JSONSerialization.data(withJSONObject: json))
         }
+        if let format = (json as? [String: Any])?["format"] as? Int, format != RecipeCard.currentFormat {
+            return "Its format is \(format), and this Meld reads format \(RecipeCard.currentFormat)."
+        }
         func text(_ path: [CodingKey], _ why: String) -> String { path.isEmpty ? why : "\(path.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")): \(why)" }
-        do { _ = try card(json) }
+        do {
+            let art = try card(json).art
+            if !Artwork.aspects.contains(art.aspect) { return "art.aspect is “\(art.aspect)”. It must be \(Artwork.aspects.joined(separator: ", ")), written exactly so." }
+            if art.layers.count > RecipeCard.maximumLayers { return "It has \(art.layers.count) layers, and \(RecipeCard.maximumLayers) is the most." }
+        }
         catch DecodingError.keyNotFound(let key, let context) { return text(context.codingPath + [key], "missing.") }
         catch DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context), DecodingError.dataCorrupted(let context) {
             return text(context.codingPath, context.debugDescription)
@@ -347,6 +416,7 @@ struct CommandRecipe {
         // Something is out of range. A setting that is left out takes its default, so the one whose
         // absence makes the card usable is the one that is wrong.
         func culprit(_ value: Any, _ path: String, _ rebuild: @escaping (Any) -> Any) -> String? {
+            if CommandTool.stop.cancelled { return nil }
             if let list = value as? [Any] {
                 return list.indices.lazy.compactMap { i in culprit(list[i], "\(path).\(i)") { var copy = list; copy[i] = $0; return rebuild(copy) } }.first
             }
@@ -358,6 +428,17 @@ struct CommandRecipe {
             }
             return nil
         }
-        return culprit(json, "", { $0 }) ?? "More than one setting is out of range."
+        // Each layer is tried in a card of its own, because every try reads the whole card again.
+        guard var rest = json as? [String: Any], var art = rest["art"] as? [String: Any], let layers = art["layers"] as? [Any] else { return nil }
+        for (i, layer) in layers.enumerated() {
+            func alone(_ layer: Any) -> Any {
+                rest.merging(["sources": [Any](), "output": ["file": "", "width": 1, "height": 1],
+                              "art": ["aspect": "Square", "background": ["r": 0, "g": 0, "b": 0], "warp": [String: Any](), "effects": [String: Any](), "layers": [layer]]]) { $1 }
+            }
+            if CommandTool.stop.cancelled { return nil }
+            if let one = try? card(alone(layer)), !one.usable { return culprit(layer, ".art.layers.\(i)", alone) ?? "art.layers.\(i): more than one setting is out of range." }
+        }
+        art["layers"] = [Any](); rest["art"] = art
+        return culprit(rest, "", { $0 }) ?? "More than one setting is out of range."
     }
 }

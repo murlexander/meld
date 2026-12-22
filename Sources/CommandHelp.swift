@@ -26,12 +26,17 @@ enum CommandHelp {
         Open Recipe. Each output folder also gets contact-sheet.png and set.json.
 
         --out <folder>   Required. It must be new or empty, and outside the folders that hold
-                         the photographs. Nothing is ever overwritten.
+                         the photographs. Nothing is ever overwritten. For a recipe, Meld finds
+                         those folders through the set.json beside it. If you move a recipe away
+                         from its set.json, only the folder right above each photograph is safe,
+                         so then keep --out away from the photographs yourself.
         --size           preview (480 pixels on the longest side), 2400 or 4800. 2400 prints
                          20 cm wide at 300 dpi, and 4800 prints 41 cm. 4800 reads the original
                          photographs again and is slower. Choose from previews, then render.
-        --seed <number>  0 to 9007199254740991. The same photographs, options and seed give the
-                         same pictures. Without it Meld picks one and reports it.
+        --seed <number>  0 to 9007199254740991. The same photographs, options and seed give
+                         pictures that look the same. The files may not be identical, because a
+                         few pixels can differ by one level of 255. Without it Meld picks one and
+                         reports it.
         """
     static let make = """
         meld make <folder of photographs> --out <new folder>
@@ -99,7 +104,8 @@ enum CommandHelp {
                          exist, or an --out that can't be used.
           3  partial     pictures were made, but something was skipped or ignored. See problems.
              unfinished  stopped with Ctrl-C or a request to end. The finished pictures are
-                         complete and listed. A set.json that says unfinished belongs to a
+                         complete and listed. A second Ctrl-C ends at once, without a contact
+                         sheet. A set.json that says unfinished belongs to a
                          command that is still running or was stopped.
         """
     static let recipe = """
@@ -111,8 +117,8 @@ enum CommandHelp {
 
           art.aspect      Square, Portrait (4:5) or Landscape (7:5)
           art.background  colour behind the layers
-          art.layers      bottom to top. Each has source, an index into sources (photographs
-                          only), and settings:
+          art.layers      bottom to top. Each has source, an index into sources counted from
+                          0 (photographs only), and settings:
             name, material (image, or a pattern: stripes, dots, checker, rings, noise), visible
             opacity 0-1
             blend         normal, multiply, screen, overlay, softLight, hardLight, colorDodge,
