@@ -222,18 +222,27 @@ enum FeatureTests {
                 let row = (0..<12).map { TrialGenerator.vary(base, only: focus, materials: pool, seed: 900 + UInt64($0), amount: 0.6 + 0.1 * Double($0)) }
                 kept = kept && row.allSatisfy { plain(base.taking(focus, from: $0)) == plain($0) && plain($0) != plain(base) }
                 covered = covered && row.allSatisfy { art in art.layers.allSatisfy { Coverage.covers($0, canvas: art.ratio) } }
-                faint = faint && row.allSatisfy { $0.layers.allSatisfy { $0.material == .image || $0.opacity <= TrialGenerator.patternOpacityCap } && $0.effects.grain <= 0.3 }
+                // A pattern row is about the pattern, so there it is plain to see.
+                let opacity = focus == .pattern ? 0.3...0.95 : 0...TrialGenerator.patternOpacityCap
+                faint = faint && row.allSatisfy { $0.layers.allSatisfy { $0.material == .image || opacity.contains($0.opacity) } && $0.effects.grain <= 0.3 }
                 budget = budget && row.allSatisfy(TrialGenerator.withinBudget)
                 let images = row.map { renderer.render($0, longEdge: 240)! }
                 for i in images.indices { for j in 0..<i { least[focus] = min(least[focus] ?? 255, difference(images[i], images[j])) } }
             }
         }
         check(kept, "a focused row changes only the settings of its focus")
-        check(covered && faint && budget, "focused rows stay full-bleed with faint patterns and within the stage budget")
-        let floors: [VariationFocus: Double] = [.composition: 3, .colour: 1.5, .pattern: 1]
+        check(covered && faint && budget, "focused rows stay full-bleed and within the stage budget, with patterns plain only in a pattern row")
+        let floors: [VariationFocus: Double] = [.composition: 3, .colour: 1.5, .pattern: 3]
         for focus in VariationFocus.single {
             check(least[focus]! > floors[focus]!, String(format: "12 %@ variations all look different (closest pair %.1f of 255, at least %.1f)", focus.rawValue, least[focus]!, floors[focus]!))
         }
+        // Pattern amount also works above the opacity cap of other pictures.
+        let plainPattern = TrialGenerator.vary(TrialGenerator.compose(pool, style: .vortex, aspect: "Square", seed: 41), only: .pattern, materials: pool, seed: 900, amount: 1)
+        var refined = plainPattern
+        Refinement.apply("pattern", value: 1.5, previous: 1, original: plainPattern, to: &refined)
+        let raised = refined.layers.last!.opacity
+        Refinement.apply("pattern", value: 0.5, previous: 1.5, original: plainPattern, to: &refined)
+        check(raised >= plainPattern.layers.last!.opacity && abs(refined.layers.last!.opacity - plainPattern.layers.last!.opacity / 2) < 0.001, "Pattern amount follows a plain pattern without a jump")
         var grey = TrialGenerator.compose(pool, style: .flow, aspect: "Square", seed: 77)
         grey.warp.saturation = 0; grey.effects = Effects()
         let coloured = (0..<12).map { TrialGenerator.vary(grey, only: .colour, materials: pool, seed: 100 + UInt64($0), amount: 1) }

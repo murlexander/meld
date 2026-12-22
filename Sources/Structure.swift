@@ -47,17 +47,30 @@ struct Structure: Equatable {
         case .mosaic: return cell > 0.002
         }
     }
-    /// The palette's strongest colour (or, with `rank`, the next ones) as a dark ink, and its lightest as pale paper: far enough
-    /// apart to read as dark and light, without the black of a newspaper print.
-    static func inks(_ palette: [Ink], rank: Int = 0) -> [Ink] {
+    /// A dark ink and a lighter paper from the palette, far enough apart to read as dark and light,
+    /// without the black of a newspaper print. `turn` steps through four kinds of print: the
+    /// palette's own strongest colour on pale paper, blue, the own colour on tinted darker paper,
+    /// and green. Further turns start from the palette's next colours. Photographs are mostly
+    /// warm, so without the blue and green nearly every halftone was brown on cream.
+    static func inks(_ palette: [Ink], turn: Int = 0) -> [Ink] {
         func chroma(_ c: Ink) -> Double { max(c.r, c.g, c.b) - min(c.r, c.g, c.b) }
         let ordered = palette.sorted { chroma($0) > chroma($1) }
-        let strong = ordered.isEmpty ? Ink(0.15, 0.2, 0.3) : ordered[rank % ordered.count]
+        let strong = ordered.isEmpty ? Ink(0.15, 0.2, 0.3) : ordered[turn / 4 % ordered.count]
         let grey = strong.luminance, dark = 0.26 / max(0.26, grey)
         func deepen(_ c: Double) -> Double { min(1, max(0, (grey + (c - grey) * 1.8) * dark)) }
-        let pale = palette.max { $0.luminance < $1.luminance } ?? Ink(1, 1, 1)
-        return [Ink(deepen(strong.r), deepen(strong.g), deepen(strong.b)), pale.mixed(with: Ink(0.98, 0.95, 0.88), amount: 0.6)]
+        var ink = Ink(deepen(strong.r), deepen(strong.g), deepen(strong.b))
+        // Printed reds are brick rather than signal red.
+        ink.r = min(ink.r, max(ink.g, ink.b) + 0.26)
+        let pale = (palette.max { $0.luminance < $1.luminance } ?? Ink(1, 1, 1)).mixed(with: Ink(0.98, 0.95, 0.88), amount: 0.6)
+        switch turn % 4 {
+        case 1: return [ink.mixed(with: Ink(0.05, 0.17, 0.38), amount: 0.75), pale.mixed(with: Ink(0.88, 0.92, 0.93), amount: 0.6)]
+        case 2: return [ink.mixed(with: Ink(0.05, 0.06, 0.1), amount: 0.4), strong.mixed(with: Ink(0.66, 0.66, 0.6), amount: 0.7)]
+        case 3: return [ink.mixed(with: Ink(0.03, 0.24, 0.22), amount: 0.75), pale.mixed(with: Ink(0.76, 0.82, 0.74), amount: 0.6)]
+        default: return [ink, pale]
+        }
     }
+    /// Blur smears strips and printed lines into streaks.
+    var blurs: Bool { kind == .slits || (kind == .halftone && lines) }
 }
 extension Structure: Codable {
     init(from decoder: Decoder) throws {
@@ -80,7 +93,7 @@ extension TrialGenerator {
             s.cell = 1 / random.value(15...38); s.lines = random.value(0...1) < 0.35
             s.angle = random.pick([0, 15, 30, 45, -30, 75]) + random.value(-4...4); s.amount = random.value(0.5...0.9)
         case .slits:
-            s.cell = 1 / random.value(18...64); s.reach = random.value(0.12...0.4); s.waves = random.value(0.6...2.6)
+            s.cell = 1 / random.value(18...64); s.reach = random.value(0.22...0.42); s.waves = random.value(0.6...2.6)
             s.squeeze = random.value(0.25...0.7)
             s.angle = random.value(0...1) < 0.7 ? random.pick([0, 90]) : random.value(-60...60)
         case .mosaic:
@@ -89,9 +102,9 @@ extension TrialGenerator {
         return s
     }
     /// Halftone inks follow the picture's own colour treatment when it has one.
-    static func inks(for effects: Effects, palette: [Ink]) -> [Ink] {
+    static func inks(for effects: Effects, palette: [Ink], turn: Int = 0) -> [Ink] {
         let treated = (effects.colour == .gradientMap || effects.colour == .paletteSwap) && effects.colourMix > 0.001 && effects.colours.count >= 2
-        return Structure.inks(treated ? effects.colours : palette)
+        return Structure.inks(treated ? effects.colours : palette, turn: turn)
     }
 }
 

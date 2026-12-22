@@ -146,5 +146,48 @@ enum StructureTests {
         }
         check(controls, "Pattern turns halftone off at 0 and Distortion slits and mosaic, and 100% restores the recipe")
         check(varied, "variations nudge a structure without changing its kind or reviving one that a control turned off")
+
+        // Blur smears strips and printed lines, so neither a new picture nor a variation adds it.
+        var sharp = true, dotsBlur = false, strong = true, own = true
+        for style in [CompositionStyle.slits, .halftone] { for seed in 1...40 {
+            let art = TrialGenerator.compose(materials, style: style, aspect: "Square", seed: UInt64(seed), plan: StagePlan(surface: seed % 2 == 0 ? .motionBlur : .zoomBlur))
+            if art.structure.blurs { sharp = sharp && art.effects.blur == .none } else { dotsBlur = dotsBlur || art.effects.blur != .none }
+            if style == .slits { strong = strong && art.structure.reach >= 0.22 && art.warp.contrast > 1 && art.warp.saturation >= 1.1 }
+            guard art.structure.blurs else { continue }
+            var relative = art
+            for step in 0..<12 {
+                relative = TrialGenerator.vary(relative, materials: materials, seed: UInt64(seed * 100 + step), amount: 2)
+                sharp = sharp && !(relative.structure.blurs && relative.effects.blur != .none)
+            }
+            for i in 0..<12 {
+                let row = TrialGenerator.vary(art, only: .pattern, materials: materials, seed: UInt64(seed * 100 + i), amount: 1)
+                sharp = sharp && !(row.structure.blurs && row.effects.blur != .none)
+            }
+            var chosen = art; chosen.effects.blur = .motion; chosen.effects.blurAmount = 0.03; chosen.effects.blurMix = 0.6
+            own = own && TrialGenerator.vary(chosen, materials: materials, seed: UInt64(seed), amount: 0.5).effects.blur == .motion
+        }}
+        check(sharp && dotsBlur, "slits and halftone lines are never blurred, halftone dots may be")
+        check(own, "a blur set by hand over slits or lines stays in variations")
+        check(strong, "slits shift far enough to read, with more contrast and colour than the photograph")
+
+        // Inks from warm photographs: a dark ink on lighter paper, with cool prints among them.
+        let warm = [Ink(0.85, 0.2, 0.1), Ink(0.6, 0.4, 0.2), Ink(0.95, 0.85, 0.7), Ink(0.2, 0.12, 0.08)]
+        let prints = (0..<8).map { Structure.inks(warm, turn: $0) }
+        check(prints.allSatisfy { $0[1].luminance - $0[0].luminance > 0.2 && $0[0].r <= max($0[0].g, $0[0].b) + 0.27 }, "halftone inks stay darker than their paper, and reds stay brick")
+        check(prints.filter { $0[0].r < max($0[0].g, $0[0].b) - 0.03 }.count >= 4 && prints.contains { $0[1].luminance < 0.7 }, "warm photographs also print in blue and green, and on darker paper")
+        let brown = (0..<3).map { i -> PreparedMaterial in
+            let c = Renderer.canvas(w: 400, h: 300)!
+            for (k, ink) in warm.enumerated() { c.setFillColor(ink.cg); c.fill(CGRect(x: (k + i) % 4 * 100, y: 0, width: 100, height: 300)) }
+            return PreparedMaterial(Layer(name: "warm \(i)", material: .image, image: SourceImage(c.makeImage()!), sourcePath: "/warm/\(i)"))
+        }
+        var cool = 0, rows = 0
+        for seed in 1...6 {
+            let base = TrialGenerator.compose(brown, style: .halftone, aspect: "Square", seed: UInt64(seed), plan: StagePlan())
+            for i in 0..<12 {
+                let ink = TrialGenerator.vary(base, only: .colour, materials: brown, seed: UInt64(seed * 100 + i), amount: 1).structure.inks[0]
+                rows += 1; if ink.r < max(ink.g, ink.b) - 0.03 { cool += 1 }
+            }
+        }
+        check(cool * 5 >= rows * 2, "at least two in five colour variations of a warm halftone have a cool ink (\(cool) of \(rows))")
     }
 }

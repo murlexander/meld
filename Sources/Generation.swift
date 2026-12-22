@@ -96,7 +96,7 @@ struct Refinement: Equatable {
         default:
             for i in artwork.layers.indices where artwork.layers[i].material != .image {
                 if let base = original.layers.first(where: { $0.id == artwork.layers[i].id }) {
-                    follow(&artwork.layers[i].opacity) { min(TrialGenerator.patternOpacityCap, base.opacity * $0) }
+                    follow(&artwork.layers[i].opacity) { min(max(TrialGenerator.patternOpacityCap, base.opacity), base.opacity * $0) }
                 }
             }
             follow(&artwork.effects.grain) { min(0.3, original.effects.grain * $0) }
@@ -286,7 +286,7 @@ enum TrialGenerator {
         var random = RecipeRandom(seed: seed)
         var art = Artwork(); art.aspect = aspect
         guard !materials.isEmpty else { return art }
-        let picked = Array(materials.shuffled(using: &random).prefix(min(materials.count, random.pick([2, 3]))))
+        var picked = Array(materials.shuffled(using: &random).prefix(min(materials.count, random.pick([2, 3]))))
         let colours = picked[0].colours
         let paper = colours.last!.mixed(with: Ink(0.98, 0.96, 0.91), amount: 0.5)
         let colour = random.pick(colours)
@@ -345,20 +345,34 @@ enum TrialGenerator {
         case .halftone:
             place(&art.layers[0], ratio: ratio, zoom: random.value(1...2.4), random: &random)
             art.structure = structure(.halftone, random: &random)
+            art.warp.saturation = random.value(0.75...1.05)
             art.warp.wave = random.pick([0, random.value(0.05...0.2)]); art.warp.contrast = random.value(1...1.1)
         case .slits:
-            place(&art.layers[0], ratio: ratio, zoom: random.value(1...2), random: &random)
+            // Strips need clear light and dark shapes to cut through, so the photograph with the
+            // widest range of values that isn't dark all over becomes the base.
+            func clarity(_ m: PreparedMaterial) -> Double { m.layer.image.map { $0.spread + 0.6 * min($0.mean, 0.5) } ?? 0 }
+            let clearest = picked.indices.max { clarity(picked[$0]) < clarity(picked[$1]) }!
+            picked.swapAt(0, clearest)
+            for i in art.layers.indices {
+                art.layers[i].image = picked[i].layer.image; art.layers[i].sourcePath = picked[i].layer.sourcePath; art.layers[i].name = picked[i].layer.name
+                place(&art.layers[i], ratio: ratio, zoom: random.value(1...2), random: &random)
+                if i > 0 { art.layers[i].blend = random.pick([.softLight, .screen]) }
+            }
             art.structure = structure(.slits, random: &random)
+            // Contrast darkens everything below middle grey, so a dark photograph gets less of it.
+            art.warp.contrast = 1 + random.value(0.5...1) * min(0.3, max(0.04, (picked[0].layer.image?.mean ?? 0.5) - 0.25))
+            art.warp.saturation = random.value(1.1...1.45)
         case .mosaic:
             place(&art.layers[0], ratio: ratio, zoom: random.value(1.2...2.6), random: &random)
             art.structure = structure(.mosaic, random: &random)
             art.warp.wave = random.value(0...0.12); art.warp.contrast = random.value(1...1.06)
         }
-        let stages = plan ?? self.plan(&random, quiet: random.value(0...1) < 0.2)
+        var stages = plan ?? self.plan(&random, quiet: random.value(0...1) < 0.2)
+        if art.structure.blurs && stages.surface != .grain { stages.surface = .none }
         applyStages(stages, to: &art, picked: picked, materials: materials, random: &random)
-        // A strong blur would dissolve the strips and cells again.
-        if style == .slits || style == .mosaic { art.effects.blurMix *= 0.5 }
-        if style == .halftone { art.structure.inks = inks(for: art.effects, palette: picked.flatMap(\.colours)) }
+        // A strong blur would dissolve the cells again.
+        if style == .mosaic { art.effects.blurMix *= 0.5 }
+        if style == .halftone { art.structure.inks = inks(for: art.effects, palette: picked.flatMap(\.colours), turn: random.pick([0, 0, 1, 1, 2, 3])) }
         return art
     }
 
@@ -519,8 +533,9 @@ enum TrialGenerator {
             if s.kind == .halftone {
                 s.amount = clamp(nudge(s.amount, 0.1), 0.6...1)
                 if art.effects.colours != base.effects.colours { s.inks = inks(for: art.effects, palette: s.inks) }
-                else if !materials.isEmpty && chance(0.25) { s.inks = Structure.inks(random.pick(materials).colours) }
+                else if !materials.isEmpty && chance(0.25) { s.inks = Structure.inks(random.pick(materials).colours, turn: Int(random.next() % 8)) }
             }
+            if s.blurs && base.effects.blur == .none { art.effects.blur = .none }
             art.structure = s
         }
         return art

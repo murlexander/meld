@@ -456,7 +456,7 @@ enum TrialTests {
                 let art = TrialGenerator.compose(materials, style: styles[i], aspect: ["Square", "Portrait", "Landscape"][i % 3], seed: UInt64(seed * 100 + i), plan: plans[i])
                 let names = TrialGenerator.stages(of: art)
                 occurred.formUnion(names)
-                matches = matches && Set(names.map { $0 == "blendWild" ? "blend" : $0 }) == Set(plans[i].names)
+                matches = matches && Set(names.map { $0 == "blendWild" ? "blend" : $0 }) == Set(plans[i].names).subtracting(art.structure.blurs ? ["motionBlur", "zoomBlur"] : [])
                 kept = kept && within(names)
                 // Long chains of bold relatives, also from previews whose colour and distortion
                 // controls were turned to 0: nothing revives and the budget always holds.
@@ -479,7 +479,7 @@ enum TrialTests {
                 }
             }
         }
-        check(matches, "generated recipes contain exactly their planned stages")
+        check(matches, "generated recipes contain exactly their planned stages, except blur over slits and halftone lines")
         check(kept, "generated recipes and long chains of bold variations stay within the intensity budget, with small hue shifts")
         check(!revived, "variations never revive a colour treatment, blur or stretch that a control turned off")
         let every: Set<String> = ["mirror", "stretch", "luminosity", "fade", "echo", "blend", "gradientMap", "paletteSwap", "posterize", "hue", "motionBlur", "zoomBlur", "grain"]

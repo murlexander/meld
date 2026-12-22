@@ -90,15 +90,18 @@ extension TrialGenerator {
                 // The structure is this picture's pattern, so the row steps through its sizes and turns.
                 art.structure.cell = min(Structure.cells.upperBound, max(Structure.cells.lowerBound, base.structure.cell * random.value([0.5...0.6, 0.8...1, 1.4...1.7][range])))
                 art.structure.angle = wrap(base.structure.angle + Double(choice) * 45 + random.value(-5...5), 90)
-                if art.structure.kind == .halftone { art.structure.lines = choice % 2 == 1; art.structure.amount = random.value(0.55...0.95) }
+                if art.structure.kind == .halftone { art.structure.lines = choice % 2 == 1 && art.effects.blur == .none; art.structure.amount = random.value(0.55...0.95) }
                 if art.structure.kind == .mosaic { art.structure.squeeze = random.value([0.3...0.45, 0.5...0.65, 0.75...0.95][(range + choice) % 3]) }
             } else if !art.layers.contains(where: { $0.material != .image }) {
                 art.layers.append(Layer(name: "", material: .noise, scale: 1.5))
             }
             if range == 2 { art.effects.grain = random.value(0.1...0.2) }
+            // The row is about the pattern, so here it is plain to see: dark ink on a light photograph,
+            // light paper on a dark one, and no shape too large or too fine to recognise.
+            let light = base.layers.first { $0.material == .image }?.image?.mean ?? 0.5
             for i in art.layers.indices where art.layers[i].material != .image {
                 art.layers[i].material = patternShapes[(choice + i) % patternShapes.count]; art.layers[i].name = art.layers[i].material.label
-                art.layers[i].frequency = random.value([3...7, 9...18, 24...48][range])
+                art.layers[i].frequency = random.value(art.layers[i].material == .noise ? [2...2.6, 3.5...5, 8...12][range] : [5...8, 11...17, 24...36][range])
                 art.layers[i].ink = i < base.layers.count ? base.layers[i].ink : colours[0]
                 art.layers[i].paper = i < base.layers.count ? base.layers[i].paper : colours.last!
                 // Every shape would look the same in two similar colours.
@@ -106,7 +109,7 @@ extension TrialGenerator {
                     art.layers[i].ink = colours[0].mixed(with: Ink(0.02, 0.02, 0.03), amount: 0.5)
                     art.layers[i].paper = colours.last!.mixed(with: Ink(0.98, 0.96, 0.91), amount: 0.5)
                 }
-                art.layers[i].opacity = random.value(0.24...patternOpacityCap); art.layers[i].blend = random.pick(patternBlends)
+                (art.layers[i].blend, art.layers[i].opacity) = light > 0.5 ? (.multiply, random.value(0.5...0.75)) : light < 0.25 ? (.screen, random.value(0.3...0.5)) : (.softLight, random.value(0.7...0.95))
                 Coverage.fill(&art.layers[i], canvas: art.ratio)
             }
         }
@@ -141,7 +144,8 @@ extension TrialGenerator {
             }
             if base.structure.kind == .halftone {
                 let turn = choice + range * 4
-                next.structure.inks = Structure.inks(all[turn % all.count], rank: turn / all.count)
+                next.structure.inks = Structure.inks(all[turn % all.count], turn: turn)
+                next.warp.saturation = min(1.05, next.warp.saturation)
             }
             art = next
             if withinBudget(next) { break }

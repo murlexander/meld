@@ -64,6 +64,12 @@ final class SourceImage: Equatable {
         }
         values = grid
     }
+    /// Average of the coarse values, and their standard deviation: how far apart lights and darks are.
+    var mean: Double { values.reduce(0, +) / Double(values.count) }
+    var spread: Double {
+        let mean = mean
+        return (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)).squareRoot()
+    }
     /// Spread of values (with a little credit for light) in a window centred at `(x, y)`
     /// (fractions from the left and top) with half-size `half`: higher reads as clearer shapes.
     func valueStructure(x: Double, y: Double, half: Double) -> Double {
