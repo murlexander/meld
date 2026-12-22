@@ -238,6 +238,14 @@ struct Artwork: Equatable {
     /// Grid thumbnail width in points; preview thumbnails are 480 pixels, sharp up to 240 points on Retina.
     static let thumbnailSizes: [Double] = [130, 170, 210, 250]
     private(set) var thumbnailSize = 170.0
+    private(set) var canvasZoom = CanvasZoomRequest()
+    /// Zooms the picture in Refine, and the thumbnails in the grid.
+    func zoom(_ step: Int) {
+        if stage == .refine { canvasZoom = CanvasZoomRequest(step: step, count: canvasZoom.count + 1) } else { zoomThumbnails(step) }
+    }
+    func canZoom(_ step: Int) -> Bool {
+        stage == .refine || stage == .previews && thumbnailSize != (step > 0 ? Self.thumbnailSizes.last : Self.thumbnailSizes.first)
+    }
     func zoomThumbnails(_ step: Int) {
         let sizes = Self.thumbnailSizes
         let index = sizes.firstIndex(of: thumbnailSize) ?? 1

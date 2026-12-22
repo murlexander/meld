@@ -95,21 +95,6 @@ struct TrialsView: View {
             }
             return .handled
         }
-        // Louppe's culling keys: F picks, D removes the pick.
-        // Russian-layout letters on the same keys (а, в, м) work too; Caps Lock is ignored.
-        .onKeyPress(characters: CharacterSet(charactersIn: "fdvFDVавмАВМ=")) { press in
-            if press.characters == "=" {
-                guard press.modifiers.subtracting(.capsLock) == .command else { return .ignored }
-                studio.zoomThumbnails(1); return .handled // ⌘= without Shift, as in Photos
-            }
-            guard press.modifiers.subtracting([.shift, .capsLock]).isEmpty, let id = studio.gridSelection else { return .ignored }
-            switch press.characters.lowercased() {
-            case "f", "а": studio.setPick(id, true)
-            case "d", "в": studio.setPick(id, false)
-            default: if studio.canMakeVariations { studio.makeVariations(of: id) }
-            }
-            return .handled
-        }
         .onAppear { gridFocused = true }
         .background(Color(nsColor: .windowBackgroundColor)).navigationTitle("")
         .background { TrialsToolbar(studio: studio).equatable() }
@@ -211,33 +196,13 @@ private struct TrialCell: View, Equatable {
         .overlay { if selected { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2) } }
         .contextMenu {
             Button("Refine") { studio.openTrial(trial.id) }.disabled(busy)
-            Button(picked ? "Remove from picks" : "Add to picks") { studio.toggleFavourite(trial.id) }
-            Button("Make 12 variations") { studio.makeVariations(of: trial.id) }.disabled(varyDisabled)
-            Menu("Vary only") { FocusButtons(studio: studio, id: trial.id) }.disabled(varyDisabled)
+            Button(picked ? "Remove from Picks" : "Add to Picks") { studio.toggleFavourite(trial.id) }
+            Button("Make 12 Variations") { studio.makeVariations(of: trial.id) }.disabled(varyDisabled)
+            Menu("Vary Only") { FocusButtons(studio: studio, id: trial.id) }.disabled(varyDisabled)
             Divider()
-            Button("Copy image") { studio.copyImage(of: trial.id) }.disabled(copying)
+            Button("Copy Image") { studio.copyImage(of: trial.id) }.disabled(copying)
         }
     }
-}
-
-/// Menu items for a row of variations that changes one thing. The arrow menus add a header and the
-/// File menu's shortcuts; a preview's own menu can't, because the shortcuts act on the selection.
-struct FocusButtons: View {
-    let studio: Studio
-    let id: UUID?
-    var shortcuts = false
-    var body: some View {
-        if shortcuts { Section("Vary Only") { items } } else { items }
-    }
-    private var items: some View {
-        ForEach(Array(VariationFocus.single.enumerated()), id: \.element) { index, focus in
-            Button(focus.rawValue.capitalized) { if let id { studio.makeVariations(of: id, focus: focus) } }
-                .keyboardShortcut(shortcuts ? KeyboardShortcut(VariationFocus.shortcut(index), modifiers: [.command, .option]) : nil)
-        }
-    }
-}
-extension VariationFocus {
-    static func shortcut(_ index: Int) -> KeyEquivalent { KeyEquivalent(Character("\(index + 1)")) }
 }
 
 /// The window toolbar owns navigation and actions, as in Louppe. It is declared apart from

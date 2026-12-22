@@ -356,7 +356,7 @@ enum SessionTests {
             let broken = studio.trials.filter { $0.waiting.contains { $0.bytes == 0 } }
             check(numbers == whole.studio.trials.map(\.number) && studio.favouriteTrials.count == whole.studio.favouriteTrials.count && studio.trials.allSatisfy { rows.contains($0.group) }
                   && studio.orderedTrials.count == count && studio.sessionNote?.hasPrefix("Part of your last session") == true && result.aside.count == 1, "one damaged entry in \(key) loses no picture and no pick")
-            check(key == "groups" ? broken.isEmpty && studio.groups.contains { $0.title == "Restored previews" }
+            check(key == "groups" ? broken.isEmpty && studio.groups.contains { $0.title == "Restored Previews" }
                   : !broken.isEmpty && broken.count < count && broken.allSatisfy { $0.thumbnail.width > 100 }, "only what depends on the damaged entry in \(key) changes")
             studio.saveNow(); result.store.release()
             let next = open(result.folder)

@@ -26,11 +26,18 @@ enum CanvasZoomGeometry {
     }
 }
 
+/// A menu command for the canvas. `count` tells two equal commands apart.
+struct CanvasZoomRequest: Equatable {
+    /// 1 zooms in, -1 out, and 0 fits.
+    var step = 0, count = 0
+}
+
 struct ZoomCanvas<Content: View>: View {
     var ratio: CGFloat
     var tint: Color
     /// A new value returns to Fit.
     var fitWhenChanged: AnyHashable? = nil
+    var request = CanvasZoomRequest()
     var resolutionChanged: (Bool) -> Void
     @ViewBuilder var content: (CGSize) -> Content
     @Environment(\.displayScale) private var displayScale
@@ -58,6 +65,9 @@ struct ZoomCanvas<Content: View>: View {
                 manualScale = min(CanvasZoomGeometry.maximum,
                                   max(CanvasZoomGeometry.minimum, (pinchStart ?? scale) * value.magnification))
             }.onEnded { _ in pinchStart = nil })
+            .onChange(of: request) { _, request in
+                manualScale = request.step == 0 ? nil : min(CanvasZoomGeometry.maximum, max(CanvasZoomGeometry.minimum, scale * pow(1.25, CGFloat(request.step))))
+            }
             .overlay(alignment: .bottom) {
                 zoomControl(scale: scale)
                     .padding(.bottom, 8)

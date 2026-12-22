@@ -29,6 +29,7 @@ enum InterfaceTests {
         try adjusted(studio, root: root)
         original(studio)
         try messages(studio, root: root)
+        keys(studio)
     }
     private static func make(_ studio: Studio, _ count: Int = 6) { studio.makeTrials(count: count); wait { !studio.makingTrials } }
 
@@ -161,5 +162,42 @@ enum InterfaceTests {
         copy.setSourceFolder(root.appendingPathComponent("photos")); make(copy)
         check(copy.sessionProblem != nil && copy.sessionNote == nil, "a session that isn't saved says so for as long as that is true")
         second.release(); store.release()
+    }
+
+    /// Real key events, given to the listener in a window that is never shown.
+    private static func keys(_ studio: Studio) {
+        let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let listener = KeyListener.Listener(studio), field = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 24))
+        window.contentView!.addSubview(listener); window.contentView!.addSubview(field)
+        func press(_ key: String, _ flags: NSEvent.ModifierFlags = [], in target: NSWindow? = nil) -> Bool {
+            listener.takes(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: (target ?? window).windowNumber, context: nil,
+                                            characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!)
+        }
+        let id = studio.orderedTrials[1].id
+        studio.gridSelection = id; studio.setPick(id, false)
+        for refining in [false, true] {
+            if refining { studio.openTrial(id) }
+            let place = refining ? "Refine" : "the grid"
+            var states: [Bool] = []
+            for (key, flags) in [("f", []), ("d", []), ("а", []), ("в", []), ("F", [.capsLock]), ("D", [.shift])] as [(String, NSEvent.ModifierFlags)] {
+                check(press(key, flags), "\(key) is taken in \(place)"); states.append(studio.favouriteTrials.contains(id))
+            }
+            check(states == [true, false, true, false, true, false], "F picks and D removes the pick in \(place), also with Russian letters, Caps Lock and Shift")
+            check(!press("f", .command) && !press("f", .control) && !press("x") && !studio.favouriteTrials.contains(id), "other keys and shortcuts pass through in \(place)")
+        }
+        window.makeFirstResponder(field)
+        check((window.firstResponder as? NSText)?.isEditable == true && !press("f") && !press("d") && !press("v") && !studio.favouriteTrials.contains(id) && !studio.makingTrials, "F, D and V are typed while text is being edited")
+        window.makeFirstResponder(nil)
+        let other = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        check(!press("f", in: other), "keys in another window, such as a panel, are left alone")
+        window.beginSheet(other)
+        check(window.attachedSheet === other && !press("f"), "keys are left alone while a sheet is open"); window.endSheet(other); wait { window.attachedSheet == nil }
+        window.makeFirstResponder(nil) // Closing the sheet returned it to the text field.
+        let zooms = studio.canvasZoom.count, size = studio.thumbnailSize
+        check(press("=", .command) && studio.canvasZoom.count == zooms + 1 && studio.canvasZoom.step == 1 && studio.thumbnailSize == size, "zooming in Refine changes the picture and not the thumbnails")
+        check(press("м") && studio.makingTrials && studio.stage == .previews, "V makes variations of the open preview")
+        studio.stop(); window.close()
     }
 }

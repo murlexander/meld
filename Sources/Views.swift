@@ -15,6 +15,7 @@ struct StudioView: View {
             }
         }.frame(minWidth: 1050, minHeight: 700)
             .tint(.meldAccent).accentColor(.meldAccent)
+            .background { KeyListener(studio: studio) }
             .problemAlert(studio)
     }
 }
@@ -117,7 +118,7 @@ struct RefinementView: View {
     var canvas: some View {
         // Each preview opens at Fit; panels and inspector stay as arranged. Resetting the zoom
         // instead of recreating the canvas avoids relaying out the whole window and toolbar.
-        ZoomCanvas(ratio: studio.art.ratio, tint: .meldAccent, fitWhenChanged: studio.activeTrialID, resolutionChanged: studio.setMagnifiedPreview) { size in
+        ZoomCanvas(ratio: studio.art.ratio, tint: .meldAccent, fitWhenChanged: studio.activeTrialID, request: studio.canvasZoom, resolutionChanged: studio.setMagnifiedPreview) { size in
                 let w = size.width
                 let h = size.height
                 ZStack {
@@ -276,7 +277,7 @@ private struct RefinementToolbar: View, Equatable {
 struct VariationsButton: View {
     var studio: Studio
     var body: some View {
-        Menu { FocusButtons(studio: studio, id: studio.commandTarget, shortcuts: true) } label: {
+        Menu { Section("Vary Only") { FocusButtons(studio: studio, id: studio.commandTarget, shortcuts: true) } } label: {
             // The toolbar announces the image's own description, which is "burst" for this symbol,
             // whatever label the button has.
             Label { Text("Make 12 Variations") } icon: { Image(nsImage: NSImage(systemSymbolName: "square.stack.3d.down.right", accessibilityDescription: "Make 12 Variations")!) }

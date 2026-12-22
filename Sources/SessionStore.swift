@@ -270,7 +270,7 @@ final class SessionStore {
             let thumbnail = picture.value?.thumbnail.flatMap(image)
             guard let picture = picture.value, let trial = trial(picture, photos: photos, thumbnail: thumbnail), numbers.contains(picture.number), numbers.contains(picture.group) else { contents.lost += 1; continue }
             if !contents.groups.contains(where: { $0.id == picture.group }) {
-                contents.groups.append(TrialGroup(id: picture.group, title: "Restored previews")); contents.repaired = true
+                contents.groups.append(TrialGroup(id: picture.group, title: "Restored Previews")); contents.repaired = true
             }
             contents.trials.append(trial)
             if picture.picked { contents.picks.insert(trial.id) }
