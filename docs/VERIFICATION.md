@@ -2,7 +2,7 @@
 
 ## Version 0.7, 22 December 2026
 
-All 409 rendering and session checks passed on the optimized build. The 0.6 code passed 341. The new checks cover recipe cards, 4800-pixel exports, focused variations and the three new styles. Each feature commit was built and passed the self-test on its own. Source files were only read.
+All 472 rendering and session checks passed on the optimized build. The 0.6 code passed 341. The new checks cover recipe cards, 4800-pixel exports, focused variations, the three new styles, and the fixes from two reviews (below). Each code commit was built and passed the self-test on its own. Source files were only read.
 
 **Unchanged output.** A build of the 0.6 code (ac12cbc) and the 0.7 build rendered the same seeds from both photo folders: the five core styles at 480 and 2400 pixels, and default variations. All 585 images from each folder were byte-identical and every recipe matched. Only the style mix of a set of 36 differs, because Halftone, Slits and Mosaic take two places each.
 
@@ -12,13 +12,21 @@ All 409 rendering and session checks passed on the optimized build. The 0.6 code
 
 | Style | From the nearest other style | From the same picture without it | 480 against 2400 pixels |
 | --- | ---: | ---: | ---: |
-| Halftone | 42.1 | 40.8 | 5.7 |
-| Slits | 22.7 | 15.2 | 0.8 |
+| Halftone | 40.5 | 37.0 | 6.1 |
+| Slits | 43.7 | 36.7 | 2.1 |
 | Mosaic | 21.2 | 3.0 | 0.6 |
 
-**Focused variations.** The closest two pictures in a row differ by 5.9 for composition, 4.0 for colour and 1.5 for pattern. The self-test requires 3.0, 1.5 and 1.0.
+**Focused variations.** The closest two pictures in a row differ by 5.9 for composition, 4.4 for colour and 4.6 for pattern. The self-test requires 3.0, 1.5 and 3.0. Pattern was 1.5 before its patterns were made plain. With real photos from both folders, the closest pair in a pattern row differed by at least 5.2 in every style.
 
-`Meld --benchmark` on the same Mac, 0.6 and 0.7 builds run in turn. Each figure is the median of three rounds of three runs. Other work was running, and each run samples photos at random.
+**Fixes after review.** 21 of the fixes were undone one at a time in a copy of the code, and the self-test failed each time.
+
+- Slits added by hand to other styles failed to render at 2400 pixels in 30 of 180 recipes, and a mosaic in 1 of 180. With a 256 MB memory target none of 540 failed.
+- Damaged recipe cards that crashed or hung Meld are refused. 5,448 generated, varied and slider-extreme recipes pass the same range check.
+- A pick that can't be rendered, a full disk, an existing recipe card and a repeated 2400-pixel fallback are each covered by a check.
+- The parallel export check was unreliable: it compared a halftone with a render on another memory target, where some edge pixels differ. It now uses the export's own target.
+- The second check of each photo's size and date, after decoding, has no test. A photo would have to change during the decode.
+
+`Meld --benchmark` on the same Mac, 0.6 and 0.7 builds run in turn, before the review fixes. Each figure is the median of three rounds of three runs. Other work was running, and each run samples photos at random.
 
 | Operation | Fuji 0.6 | Fuji 0.7 | Canada 0.6 | Canada 0.7 |
 | --- | ---: | ---: | ---: | ---: |
@@ -31,9 +39,9 @@ All 409 rendering and session checks passed on the optimized build. The 0.6 code
 | Export 6 picks at 4800 pixels | none | 6358 ms | none | 2434 ms |
 | Peak memory footprint | 1385 MB | 3284 MB | 944 MB | 2115 MB |
 
-The two sets of 36 contain different styles, so their times don't compare the same work. Exporting one Fuji picture takes about 50 ms longer because Meld hashes each source photo for the recipe card. The higher peak comes from the 4800-pixel exports in the 0.7 benchmark. The highest peak in any benchmark was 3346 MB.
+The two sets of 36 contain different styles, so their times don't compare the same work. Exporting one Fuji picture takes about 50 ms longer because Meld hashes each source photo for the recipe card. The higher peak comes from the 4800-pixel exports in the 0.7 benchmark. The highest peak in any benchmark was 3346 MB. After the review fixes, three more rounds peaked at 3283 to 3287 MB (Fuji) and 2112 to 2118 MB (Canada), with times within the usual variation.
 
-The interface was checked with `--ui-snapshot`: the Variations menu button, the smallest window, colour variations, the export size menu, refinement and the structure controls, with dark versions of most. Some inspector labels are black in the dark snapshots, including labels that 0.7 didn't change. This may come from switching appearance offscreen, and it was not checked in a live window. Live pointer and menu interaction, the save panels, Liquid Glass and reopening a card on another Mac were not checked.
+The interface was checked with `--ui-snapshot`: the Variations menu button, the smallest window, colour variations, the export size menu, refinement and the structure controls (also in the smallest window), with dark versions of most. Some inspector labels are black in the dark snapshots. That comes from switching appearance offscreen, and a live window shows them correctly. The arrow menu's header and shortcuts and the Variations button's accessibility label were read from the offscreen window's controls. Dropping files on a live window, live pointer and menu interaction, the save panels, Liquid Glass and reopening a card on another Mac were not checked.
 
 ## Version 0.6, 30 October 2026
 
