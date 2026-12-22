@@ -31,6 +31,10 @@ Meld generates abstract art ideas for painting. Every group of six previews show
 
 The interface uses native macOS controls, Liquid Glass on macOS 26 or later, and a teal accent. Image processing runs locally; original source files are not modified.
 
+## Command line
+
+Agents can use Meld without opening it. `./meld make <folder> --out <new folder>` makes a set with a numbered contact sheet, and other commands vary, adjust and render its pictures. No window opens, and your session stays as it is. Every picture has a recipe card, which you can open in the app. Run `./meld help` for everything, or see [AGENTS.md](AGENTS.md).
+
 Planned work is in the [backlog](docs/BACKLOG.md).
 
 ## Build

@@ -1,0 +1,19 @@
+#!/bin/zsh
+# Meld's command line, for agents: `./meld help`. It never opens the app.
+# Runs ~/Applications/Meld.app or /Applications/Meld.app, or the build in MELD_APP:
+#   MELD_APP=./Meld.app ./meld help
+fail() {
+    print -r -u2 -- "meld: $1"
+    print -r -- "{\"command\":\"meld\",\"error\":\"${${1//\\/\\\\}//\"/\\\"}\",\"status\":\"failed\"}"
+    exit 1
+}
+if [[ -n ${MELD_APP:-} ]]; then app=$MELD_APP
+elif [[ -d ~/Applications/Meld.app ]]; then app=~/Applications/Meld.app
+else app=/Applications/Meld.app
+fi
+[[ -x $app/Contents/MacOS/Meld ]] || fail "There is no Meld at $app. Build it with zsh build.sh and set MELD_APP to the built Meld.app."
+# An older Meld would ignore the command and open its window with the owner's session.
+[[ $(plutil -extract MeldCommandLine raw -o - "$app/Contents/Info.plist" 2>/dev/null) == true ]] ||
+    fail "$app is an older Meld without a command line. Build this version with zsh build.sh and set MELD_APP to the built Meld.app."
+[[ $# -gt 0 ]] || set -- help
+exec "$app/Contents/MacOS/Meld" "$@"

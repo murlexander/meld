@@ -71,13 +71,14 @@ final class MaterialGatherer {
     }
 
     /// Candidates that were decoded and turned out unusable.
-    var skipped: Int {
+    var unreadable: [URL] {
         condition.lock(); defer { condition.unlock() }
-        return outcomes.reduce(0) { count, outcome in
-            if case .unreadable = outcome { return count + 1 }
-            return count
+        return zip(candidates, outcomes).compactMap { url, outcome in
+            if case .unreadable = outcome { return url }
+            return nil
         }
     }
+    var skipped: Int { unreadable.count }
 }
 
 enum Concurrent {

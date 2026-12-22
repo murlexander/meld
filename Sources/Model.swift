@@ -227,6 +227,8 @@ struct Artwork: Equatable {
     private(set) var makingTrials = false
     private(set) var trialProgress = 0
     private(set) var trialMessage = ""
+    /// Photographs of the last set that couldn't be opened, for the command line.
+    @ObservationIgnored private(set) var unreadablePhotos: [URL] = []
     private(set) var exportingTrials = false
     private(set) var trialExportProgress = 0
     private(set) var trialExportTotal = 0
@@ -705,6 +707,7 @@ struct Artwork: Equatable {
                 if task.cancelled { return }
                 let pool = gatherer.pool(atLeast: poolSize(count - 1)), skipped = gatherer.skipped
                 let loadedCount = pool.count
+                DispatchQueue.main.async { self.unreadablePhotos = gatherer.unreadable }
                 DispatchQueue.main.async {
                     guard self.trialJob === task, !task.cancelled else { return }
                     self.endTrials()
