@@ -17,6 +17,7 @@ struct StudioView: View {
             .tint(.meldAccent).accentColor(.meldAccent)
             .background { KeyListener(studio: studio) }
             .problemAlert(studio)
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in studio.windowOpened() }
     }
 }
 
@@ -75,13 +76,17 @@ struct RefinementView: View {
             List(selection: Binding(get: { studio.selected }, set: { studio.selected = $0; studio.tab = .layer })) {
                 ForEach(Array(studio.art.layers.reversed())) { layer in
                     HStack(spacing: 9) {
-                        thumbnail(layer).frame(width: 42, height: 46).clipped().cornerRadius(4)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(layer.name).lineLimit(1)
-                            Text(layer.blend.label + " · " + String(Int(layer.opacity * 100)) + "%")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
+                        HStack(spacing: 9) {
+                            thumbnail(layer).frame(width: 42, height: 46).clipped().cornerRadius(4)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(layer.name).lineLimit(1)
+                                Text("\(layer.blend.label) · \(percent(layer.opacity))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }.contentShape(Rectangle())
+                            // The list says nothing when the selected layer is clicked again.
+                            .simultaneousGesture(TapGesture().onEnded { studio.tab = .layer })
                         Button { studio.toggleVisible(layer.id) } label: {
                             Image(systemName: layer.visible ? "eye" : "eye.slash").foregroundStyle(.secondary)
                                 .frame(width: 28, height: 28).contentShape(Rectangle())

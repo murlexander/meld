@@ -74,6 +74,14 @@ enum InterfaceTests {
         let before = studio.trials.map(\.id)
         studio.makeTrials(count: 6)
         check(studio.stage == .refine && !studio.makingTrials && studio.trials.map(\.id) == before, "the open preview is never replaced by a new set")
+        // A slider can move without changing the picture.
+        studio.undo(); let clean = studio.canReset
+        while let pattern = studio.art.layers.first(where: { $0.material != .image }) { studio.selected = pattern.id; studio.remove() }
+        studio.change("plain") { $0.effects.grain = 0; $0.structure.amount = 0.9 }; let plain = studio.art
+        studio.setRefinement("pattern", value: 0.4)
+        check(!clean && studio.art == plain && studio.refinement.pattern == 0.4 && studio.canReset, "a slider that moved can be reset, even if the picture didn't change")
+        studio.resetActiveTrial(); check(!studio.canReset && studio.refinement == Refinement(), "and not once it is back")
+        studio.change("contrast") { $0.warp.contrast = 1.4 }
         studio.openTrial(reset); studio.change("contrast") { $0.warp.contrast = 1.4 }; studio.resetActiveTrial(); studio.showTrials()
         let picks = studio.favouriteTrials
         make(studio)
@@ -95,7 +103,11 @@ enum InterfaceTests {
         check(restored.trials.map(\.number) == Array(1...10) + Array(61...260) && restored.trials.filter(\.adjusted).map(\.number) == Array(6...10) && restored.trials[7].art.warp.contrast == 1.33,
               "adjusted previews return after a relaunch, beyond the 200 other previews")
         check(restored.gridSelection == restored.orderedTrials[0].id, "a session saved without a selection opens with its first preview selected")
-        restored.setSourceFolder(root.appendingPathComponent("photos")); make(restored, 3)
+        restored.setSourceFolder(root.appendingPathComponent("photos"))
+        var heard: [String] = []; restored.announce = { heard.append($0) }
+        restored.openTrial(restored.trials[0].id); let reading = restored.readingPhotos; restored.stop()
+        check(reading && !restored.readingPhotos && heard == ["Stopped reading photos"] && restored.stage == .previews, "stopping while photos are read is confirmed")
+        make(restored, 3)
         check(restored.trials.count == 13 && restored.trials.filter(\.adjusted).count == 5, "a new set keeps adjusted previews of a restored session")
         again.release()
     }
@@ -150,8 +162,22 @@ enum InterfaceTests {
         check(!studio.makingTrials && heard.count == 1 && heard[0].hasPrefix("Stopped") && studio.error == nil, "stopped work is announced once and is not a problem")
         heard = []; studio.setSourceFolder(root.appendingPathComponent("gone")); make(studio)
         check(studio.error?.choosesFolder == true && studio.error?.title.contains("gone") == true && heard.isEmpty, "a folder that can't be read is named, and can be chosen again")
-        studio.error = nil; studio.announce = announce
-        studio.setSourceFolder(root.appendingPathComponent("photos"))
+        studio.error = nil; studio.setSourceFolder(root.appendingPathComponent("photos"))
+
+        // Other work starts or Refine is left while an export panel is open.
+        studio.makeTrials(count: 6); studio.exportTrials([trial], to: root)
+        check(!studio.exportingTrials && studio.error != nil, "an export of picks that can't run says so")
+        studio.stop(); studio.error = nil; studio.openTrial(id); studio.addPattern(.dots)
+        check(studio.current!.opacity == studio.art.resetValue(\Layer.opacity, of: studio.current!, generated: trial.original), "an added pattern resets to the opacity it started with")
+        var asked = studio.activeTrial!; asked.art = studio.art
+        studio.showTrials(); let single = root.appendingPathComponent("asked.png"); studio.export(asked, to: single)
+        studio.error = nil; studio.export(asked, to: single); let refused = studio.error != nil
+        studio.error = nil; wait { !studio.exporting }
+        check(refused && FileManager.default.fileExists(atPath: single.path) && studio.error == nil, "a picture is exported after Refine was left, and a second export at the same time is refused aloud")
+        studio.openTrial(id); heard = []
+        studio.importImages([root.appendingPathComponent("photos/Dots.png")]); wait { !studio.importing }
+        check(heard == ["Added 1 image"], "added images are announced")
+        studio.undo(); studio.undo(); studio.tab = .adjust; studio.showTrials(); studio.announce = announce
 
         // Session messages outlive other work.
         let home = root.appendingPathComponent("damaged"), session = home.appendingPathComponent("Session/session.json")
@@ -159,11 +185,16 @@ enum InterfaceTests {
         try Data("{".utf8).write(to: session)
         let store = SessionStore(home), damaged = Studio(restoreSource: false, starter: false, session: store)
         let note = damaged.sessionNote
+        heard = []; damaged.announce = { heard.append($0) }; damaged.windowOpened(); damaged.windowOpened()
+        check(heard == [note], "a problem with the last session is announced once, when the window opens")
         damaged.setSourceFolder(root.appendingPathComponent("photos")); make(damaged); damaged.gridSelection = damaged.orderedTrials[2].id
         check(note != nil && damaged.sessionNote == note && damaged.error == nil, "a problem with the last session stays on screen, without an alert, while work goes on")
         let second = SessionStore(home), copy = Studio(restoreSource: false, starter: false, session: second)
         copy.setSourceFolder(root.appendingPathComponent("photos")); make(copy)
         check(copy.sessionProblem != nil && copy.sessionNote == nil, "a session that isn't saved says so for as long as that is true")
+        damaged.startFresh(); heard = []
+        try Data("{".utf8).write(to: session.deletingLastPathComponent().appendingPathComponent("previous.json")); damaged.bringBackSession()
+        check(damaged.sessionNote != nil && heard == [damaged.sessionNote], "a problem with the previous session is announced")
         second.release(); store.release()
     }
 

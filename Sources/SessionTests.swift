@@ -445,9 +445,20 @@ enum SessionTests {
         check(note == nil && Set(contents!.trials.map(\.number)) == Set(numbers) && contents!.picks.count == picks && contents!.stale.isEmpty, "a session that was set aside is complete, and opens in place of the Session folder")
         studio.setSourceFolder(photos); studio.makeTrials(count: 5); wait { !studio.makingTrials }
         studio.bringBackSession(); studio.startFresh() // The previous session has no picks now.
-        check(try aside().count == 1, "a previous session without picks is not set aside")
+        check(try aside().count == 1, "a previous session without picks or adjusted previews is not set aside")
         studio.bringBackSession(); studio.toggleFavourite(studio.trials[0].id); studio.saveNow()
         check(try studio.trials.count == 6 && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6, "unused thumbnails are removed")
+        // Start Fresh twice, with an adjusted preview that isn't picked.
+        let elsewhere = root.appendingPathComponent("adjusted only"), store2 = SessionStore(elsewhere), adjusted = Studio(restoreSource: false, starter: false, session: store2)
+        for round in 1...2 {
+            adjusted.setSourceFolder(photos); adjusted.makeTrials(count: 6); wait { !adjusted.makingTrials }
+            if round == 1 { adjusted.openTrial(adjusted.trials[0].id); adjusted.change("contrast") { $0.warp.contrast = 1.4 } }
+            adjusted.startFresh()
+        }
+        store2.release()
+        let safe = try fm.contentsOfDirectory(at: elsewhere, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("Set aside") }
+        let saved = try safe.first.map { try String(contentsOf: $0.appendingPathComponent("session.json"), encoding: .utf8) }
+        check(safe.count == 1 && saved?.contains("\"contrast\":1.4") == true, "Start Fresh sets an earlier previous session with an adjusted preview aside, though nothing was picked")
 
         // The size on disk is bounded by the picks and 200 other previews.
         let base = studio.trials[0]

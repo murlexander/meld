@@ -21,7 +21,7 @@ struct Trial: Identifiable {
     var thumbnail: CGImage
     var refinement = Refinement()
     var adjusted: Bool { art != original }
-    /// The style shown and saved. It follows the picture, because More controls can add, change or
+    /// The style shown and saved. It follows the picture, because the Canvas tab can add, change or
     /// remove a structure.
     var style: CompositionStyle {
         switch art.structure.kind {
@@ -52,12 +52,12 @@ struct Refinement: Equatable {
     var distortion = 1.0
     var pattern = 1.0
     var colour = 1.0
-    /// Simple refinement controls scale the generated recipe. Distortion scales the warps,
+    /// The Adjust sliders scale the generated recipe. Distortion scales the warps,
     /// stretch, blur and mirror (off at 0); pattern amount scales patterns (up to the texture
-    /// cap) and grain; colour scales saturation and the colour treatment's mix.
+    /// cap) and grain; colour scales saturation and Recolour's mix.
     ///
     /// A value follows the control only while it still holds what the control last produced
-    /// from `original` at `previous`; anything edited in More controls keeps its manual value.
+    /// from `original` at `previous`; anything edited in the other tabs keeps its manual value.
     static func apply(_ key: String, value: Double, previous: Double, original: Artwork, to artwork: inout Artwork) {
         func follow(_ current: inout Double, _ make: (Double) -> Double) {
             if abs(current - make(previous)) < 1e-9 { current = make(value) }

@@ -5,16 +5,6 @@ import AppKit
 enum Study: String, CaseIterable, Identifiable {
     case colour = "Colour", values = "Values", notan = "Notan"
     var id: String { rawValue }
-    var symbol: String {
-        switch self { case .colour: return "paintpalette"; case .values: return "circle.lefthalf.filled"; case .notan: return "circle.grid.2x1.left.filled" }
-    }
-    var help: String {
-        switch self {
-        case .colour: return "Show the preview in colour"
-        case .values: return "Show light and dark values in greyscale"
-        case .notan: return "Simplify into three values: dark, middle and light"
-        }
-    }
 
     func apply(_ image: CGImage, context: CIContext) -> CGImage? {
         guard self != .colour else { return image }

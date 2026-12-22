@@ -10,7 +10,7 @@ extension Artwork {
         let mask: [PartialKeyPath<Layer>] = [\Layer.maskPosition, \Layer.maskSoftness, \Layer.maskAngle]
         // A position means something else for each kind of mask.
         if let original = generated?.layers.first(where: { $0.id == layer.id }), !mask.contains(path) || original.mask == layer.mask { return original[keyPath: path] }
-        return path == \Layer.maskPosition ? layer.mask.startingPosition : Layer(name: "", material: layer.material)[keyPath: path]
+        return path == \Layer.maskPosition ? layer.mask.startingPosition : Layer.starting(layer.material)[keyPath: path]
     }
 
     func resetValue(_ path: KeyPath<Structure, Double>, generated: Artwork?) -> Double {
@@ -39,6 +39,12 @@ extension Artwork {
 extension Effects {
     /// What a hue shift and a blur start with when they are chosen by hand.
     static let startingHue = 15.0, startingBlur = (amount: 0.03, mix: 0.6)
+}
+extension Layer {
+    /// A layer as it is added by hand. A pattern starts blended with the picture below it.
+    static func starting(_ material: Material) -> Layer {
+        material == .image ? Layer(name: "", material: material) : Layer(name: material.label, material: material, opacity: 0.55, blend: .multiply)
+    }
 }
 extension MaskKind {
     /// Where a mask starts when it is chosen by hand.

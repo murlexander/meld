@@ -10,9 +10,9 @@ Future updates may bring Meld and Louppe together in a broader archive for artwo
 
 1. Choose a folder of photos, or drop one on the start screen. Pick square, portrait or landscape. RAW files and subfolders are included.
 2. **Make 36 Previews** (⌘R). Each set has eight styles.
-3. Browse like Photos: click to select, double-click or Return to refine, arrow keys to move. **F** picks and **D** unpicks, as in Louppe.
+3. Browse like Photos: click to select, double-click or Return to refine, arrow keys to move. **F** adds a preview to your picks and **D** removes it, as in Louppe.
 4. **Make 12 Variations** (V or ⌥⌘R) adds a row of 12 relatives of the selected preview, from close to bold, using photos already in memory. The arrow beside the button, or ⌥⌘1 to ⌥⌘3, varies only the composition, the colour or the pattern and keeps the rest.
-5. Refine a preview. The inspector has three tabs. **Adjust** has distortion, pattern amount, colour and contrast. **Canvas** has the format, structure (halftone, slits or mosaic), distortion, colour treatment, mirror, blur and grain. **Layer** has the blend, mask and placement of one layer, and opens the layer sidebar. Step through previews with ⌘[ and ⌘]. Esc returns to the grid. Your edits stay with each preview.
+5. Refine a preview. The inspector has three tabs. **Adjust** has distortion, pattern amount, colour and contrast. **Canvas** has the format, structure (halftone, slits or mosaic), distortion, colour with Recolour, mirror, blur and grain. **Layer** has the blend, mask and placement of one layer, and opens the layer sidebar. Step through previews with ⌘[ and ⌘]. Esc returns to the grid. Your edits stay with each preview.
 6. Check composition with the **Values** and **Notan** views (⌘2, ⌘3), and copy the preview's palette as hex values.
 7. **Export Picks** (⌘E) writes PNGs at 2400 or 4800 pixels on the longest side, with a contact sheet and palettes. 4800 pixels prints 41 cm wide at 300 dpi and reads the original photos again for more detail. Copy Image (⇧⌘C) or drag a preview into another app for a single 2400-pixel PNG.
 8. Each exported PNG has a recipe card beside it, a small JSON file. **Open Recipe** (⇧⌘O) turns cards back into editable picks, as long as the original photos are unchanged. Cards include the full file paths of your photos, so delete the card before sharing a picture if that matters.
@@ -21,9 +21,9 @@ A new set keeps your picks and the previews you adjusted, in their own rows, and
 
 Meld saves the session by itself and reopens with it after you quit, or after a crash or force quit. Your picks return with their edits, numbers and rows, and so do the previews you adjusted and the newest 200 others. Meld reads the photos again when you first open, vary, copy or export a restored picture. If a photo is missing, changed or on a drive that isn't connected, the picture stays with a warning sign, and it works again once the original photo is back. If you moved your photos, choose their new folder.
 
-**Start Fresh** in the File menu clears everything and keeps the session as the previous one. **Bring Back Previous Session** swaps the two, so nothing is lost. If you start fresh again, the older session's picks go to a `Set aside` folder, described below.
+**Start Fresh** in the File menu clears everything and keeps the session as the previous one. **Bring Back Previous Session** swaps the two. If you start fresh again, the older session goes to a `Set aside` folder, described below, if it has picks or previews you adjusted. Otherwise it is replaced.
 
-The saved session holds small previews and the file paths of your photos, never the photos themselves. It is in `~/Library/Application Support/studio.meld.draft` and takes about 2 MB for a set of 36. Next to it, folders named `Set aside` with a date hold older sessions with picks, and sessions that Meld couldn't read. Meld never deletes these folders. To open one, quit Meld, move the `Session` folder somewhere else and put the `Set aside` folder in its place, renamed `Session`.
+The saved session holds small previews and the file paths of your photos, never the photos themselves. It is in `~/Library/Application Support/studio.meld.draft` and takes about 2 MB for a set of 36. Next to it, folders named `Set aside` with a date hold older sessions with picks or adjusted previews, and sessions that Meld couldn't read. Meld never deletes these folders. To open one, quit Meld, move the `Session` folder somewhere else and put the `Set aside` folder in its place, renamed `Session`.
 
 Double-click a slider to return it to the value the preview was made with. **Reset to Original** does that for the whole preview, and undo brings your edits back.
 

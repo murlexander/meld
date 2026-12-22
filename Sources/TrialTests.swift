@@ -530,7 +530,7 @@ enum TrialTests {
             sliders = sliders && art == original
         }
         check(sliders, "distortion, colour and pattern at 0 turn their stages off, keep coverage and the texture cap, and 100% restores the recipe")
-        // Inspector edits survive the simple controls: mirror four ways, a motion blur and a
+        // Inspector edits survive the Adjust sliders: mirror four ways, a motion blur and a
         // gradient map set by hand stay as set while Distortion and Colour move.
         var edited = rich
         edited.effects.symmetry = .both; edited.effects.blur = .motion; edited.effects.blurAmount = 0.05; edited.effects.blurMix = 0.6
@@ -540,7 +540,7 @@ enum TrialTests {
         Refinement.apply("distortion", value: 0, previous: 0.6, original: rich, to: &nudgedArt)
         Refinement.apply("colour", value: 0.5, previous: 1, original: rich, to: &nudgedArt)
         check(nudgedArt.effects == edited.effects && nudgedArt.warp.wave == 0 && abs(nudgedArt.warp.saturation - rich.warp.saturation * 0.5) < 1e-9,
-              "the simple controls keep stage settings edited under More controls and still scale the rest")
+              "the Adjust sliders keep settings edited in the Canvas tab and still scale the rest")
         // The heaviest combinations over the strongest warps still render at export size
         // within the 128 MB render-task memory target.
         var heavy = true

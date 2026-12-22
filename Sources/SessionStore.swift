@@ -36,7 +36,12 @@ final class SessionStore {
     }
     /// What deciding about thumbnails and Start Fresh needs, whatever the format.
     private struct Names: Decodable {
-        struct Item: Decodable { var thumbnail: String?, picked: Bool? }
+        struct Item: Decodable {
+            var thumbnail: String?, picked: Bool?, art: Presence?
+            var isWork: Bool { picked != false || art != nil }
+        }
+        /// Says that a value is there, whatever it holds.
+        struct Presence: Decodable { init(from decoder: Decoder) {} }
         var pictures: [Item]
         init?(_ file: URL) {
             guard let data = try? Data(contentsOf: file), let names = try? JSONDecoder().decode(Names.self, from: data) else { return nil }
@@ -95,7 +100,8 @@ final class SessionStore {
         lock = new
         if flock(lock, LOCK_EX | LOCK_NB) != 0 { unavailable = "Another copy of Meld is open, so this one isn’t saved." }
     }
-    deinit { release() }
+    // The last reference may be a save that just ended on `queue`, which can't wait for itself.
+    deinit { if lock >= 0 { close(lock) } }
     /// Lets another copy take over.
     func release() { queue.sync { if lock >= 0 { close(lock); lock = -1 } } }
 
@@ -324,14 +330,14 @@ final class SessionStore {
 
     /// Whether a session was put away by Start Fresh.
     var hasPrevious: Bool { unavailable == nil && FileManager.default.fileExists(atPath: previous.path) }
-    /// Puts the saved session away as the previous one. An earlier previous session with picks is
-    /// set aside first, with its thumbnails.
+    /// Puts the saved session away as the previous one. An earlier previous session with picks
+    /// or adjusted previews is set aside first, with its thumbnails.
     func putAway() -> Bool {
         queue.sync {
             guard lock >= 0, unavailable == nil else { return false }
             if FileManager.default.fileExists(atPath: previous.path) {
                 let names = Names(previous)
-                do { if names?.pictures.contains(where: { $0.picked != false }) ?? true { _ = try setAside { try copyPrevious(names, to: $0) } } } catch { return false }
+                do { if names?.pictures.contains(where: \.isWork) ?? true { _ = try setAside { try copyPrevious(names, to: $0) } } } catch { return false }
             }
             guard rename(file.path, previous.path) == 0 else { return false }
             step("put away")

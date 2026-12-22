@@ -292,7 +292,7 @@ private struct LayerControls: View {
         if layer.mask != .none { studio.dial("Softness", \.maskSoftness, "mask-softness", 0.01...0.5) }
         if layer.mask == .linear { studio.dial("Fade angle", \.maskAngle, "mask-angle", -180...180, .degrees) }
         if layer.mask == .radial {
-            Text("Centre \(Int(layer.maskX * 100))% across, \(Int(layer.maskY * 100))% down").font(.callout).foregroundStyle(.secondary)
+            Text("Centre \(percent(layer.maskX)) across, \(percent(layer.maskY)) down").font(.callout).foregroundStyle(.secondary)
         }
     }
 }
@@ -351,7 +351,7 @@ struct Dial: View {
         case percent, number, decimal, degrees
         func text(_ value: Double) -> String {
             switch self {
-            case .percent: return "\(Int((value * 100).rounded()))%"
+            case .percent: return Meld.percent(value)
             case .number: return "\(Int(value.rounded()))"
             case .decimal: return String(format: "%.1f", value)
             case .degrees: return "\(Int(value.rounded()))°"

@@ -172,6 +172,8 @@ extension Warp: Codable {
 }
 /// "1 pick", "2 picks".
 func counted(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
+/// "91%", rounded the same way everywhere.
+func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
 
 struct Artwork: Equatable {
     static let aspects = ["Square", "Portrait", "Landscape"]
@@ -191,12 +193,15 @@ struct Artwork: Equatable {
     var selected: UUID?
     var preview: NSImage?
     var rendering = false
+    /// The open picture has been rendering for so long that it is worth saying.
+    private(set) var updating = false
     /// The last failed command, until its alert is closed.
     var error: Problem?
     /// The last export, until it is dismissed or other work begins.
     var result: ExportResult?
     /// What could not be read of the saved session, until it is dismissed.
     var sessionNote: String?
+    @ObservationIgnored private var sessionUnheard = false
     /// Something that just happened, shown for a few seconds.
     private(set) var confirmation: String?
     @ObservationIgnored private var confirmationEnd: DispatchWorkItem?
@@ -436,7 +441,7 @@ struct Artwork: Equatable {
         schedule()
     }
     func addPattern(_ type: Material) {
-        let l = Layer(name: type.label, material: type, opacity: 0.55, blend: .multiply)
+        let l = Layer.starting(type)
         change("add-\(UUID())") { $0.layers.append(l) }; selected = l.id
     }
     func toggleVisible(_ id: UUID) {
@@ -487,7 +492,7 @@ struct Artwork: Equatable {
                 if !layers.isEmpty {
                     self.change("import-\(UUID())") { $0.layers.append(contentsOf: layers) }; self.selected = layers.last?.id
                     self.tab = .layer
-                    self.confirm("Added \(counted(layers.count, "image"))")
+                    self.say("Added \(counted(layers.count, "image"))")
                 }
                 if !failed.isEmpty {
                     self.error = Problem(title: failed.count == 1 ? "Couldn’t add \(failed[0])" : "Couldn’t add \(failed.count) images",
@@ -553,6 +558,10 @@ struct Artwork: Equatable {
         pendingPreview = nil; previewInFlight = true; lastPreviewStart = Date()
         let draft = request.interactive && Date().timeIntervalSince(lastPreviewChange) < 0.12
         let edge = draft ? min(640, request.scope.edge) : request.scope.edge
+        let start = lastPreviewStart
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if let self, self.previewInFlight, self.rendering, self.lastPreviewStart == start, !self.updating { self.updating = true }
+        }
         queue.async { [weak self] in
             guard let self else { return }
             let (image, palette): (CGImage?, [Ink]?) = autoreleasepool {
@@ -576,13 +585,17 @@ struct Artwork: Equatable {
                     let delay = self.pendingPreview?.interactive == false && draft
                         ? max(0, 0.12 - Date().timeIntervalSince(self.lastPreviewChange)) : 0
                     self.wakePreview(after: delay)
-                } else { self.rendering = false }
+                } else { self.endRendering() }
             }
         }
     }
     private func cancelPreview() {
         generation += 1; previewVisit += 1; previewScope = nil; pendingPreview = nil
-        previewWake?.cancel(); previewWake = nil; previewWakeDate = nil; rendering = false
+        previewWake?.cancel(); previewWake = nil; previewWakeDate = nil; endRendering()
+    }
+    private func endRendering() {
+        rendering = false
+        if updating { updating = false }
     }
     func loadStarter(record: Bool = true) {
         let base = Layer(name: "Colour study", material: .image, image: Renderer.starterPNG().flatMap { SourceImage(data: $0) })
@@ -712,17 +725,18 @@ struct Artwork: Equatable {
     var progress: String? {
         if exportingTrials { return "Exporting \(trialExportProgress) of \(trialExportTotal)…" }
         if makingTrials { return trialMessage }
-        return importing ? "Adding images…" : readingPhotos ? "Reading photos…" : exporting ? "Exporting…" : nil
+        return importing ? "Adding images…" : readingPhotos ? "Reading photos…" : exporting ? "Exporting…" : updating ? "Updating…" : nil
     }
     var hasMessage: Bool { sessionProblem != nil || sessionNote != nil || result != nil }
-    private func confirm(_ text: String) {
-        confirmationEnd?.cancel(); confirmation = text
+    /// Shows what just happened for a few seconds, and tells VoiceOver.
+    private func say(_ text: String) {
+        confirmationEnd?.cancel(); confirmation = text; announce(text)
         let end = DispatchWorkItem { [weak self] in self?.confirmation = nil }
         confirmationEnd = end
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: end)
     }
     /// The end of a row, a session change or a stopped job. The grid's status keeps it as a tooltip.
-    private func finish(_ text: String) { trialMessage = text; confirm(text); announce(text) }
+    private func finish(_ text: String) { trialMessage = text; say(text) }
     /// New work replaces what the last one left on screen.
     private func beginWork() {
         if result != nil { result = nil }
@@ -734,7 +748,7 @@ struct Artwork: Equatable {
     func stop() {
         if makingTrials { cancelTrials() }
         if exportingTrials { cancelTrialExport() }
-        cancelPhotos()
+        if readingPhotos { cancelPhotos(); say("Stopped reading photos") }
     }
     func cancelTrials() {
         guard makingTrials else { return }
@@ -954,7 +968,7 @@ struct Artwork: Equatable {
                 item.setData(data.png, forType: .png)
                 if let tiff = data.tiff { item.setData(tiff, forType: .tiff) }
                 self.pasteboard.clearContents(); self.pasteboard.writeObjects([item])
-                self.confirm("Copied \(title)"); self.announce("Copied \(title)")
+                self.say("Copied \(title)")
             }
         }
     }
@@ -1032,8 +1046,9 @@ struct Artwork: Equatable {
         comparing = false; confirmation = nil; schedule()
     }
     var activeTrial: Trial? { trials.first { $0.id == activeTrialID } }
-    /// The open preview's title with its current, not yet stored, adjustments.
-    var activeTitle: String? { activeTrial.map { var trial = $0; trial.art = art; return trial.title } }
+    var activeTitle: String? { editedTrial?.title }
+    /// The open preview with its current, not yet stored, adjustments.
+    private var editedTrial: Trial? { activeTrial.map { var trial = $0; trial.art = art; return trial } }
     func setRefinement(_ key: String, value: Double) {
         guard let original = activeTrial?.original, value.isFinite, ["distortion", "pattern", "colour"].contains(key) else { return }
         let previous = key == "distortion" ? refinement.distortion : key == "colour" ? refinement.colour : refinement.pattern
@@ -1044,7 +1059,7 @@ struct Artwork: Equatable {
         default: refinement.pattern = value
         }
     }
-    var canReset: Bool { activeTrial.map { $0.original != art } == true }
+    var canReset: Bool { activeTrial.map { $0.original != art || refinement != Refinement() } == true }
     func resetActiveTrial() {
         guard let trial = activeTrial else { return }
         change("reset-preview-\(UUID())") { $0 = trial.original }
@@ -1083,8 +1098,7 @@ struct Artwork: Equatable {
     func copyColour(_ ink: Ink) { copy([ink.hex]) }
     private func copy(_ colours: [String]) {
         pasteboard.clearContents(); pasteboard.setString(colours.joined(separator: "\n"), forType: .string)
-        let text = colours.count == 1 ? "Copied \(colours[0])" : "Copied \(counted(colours.count, "colour"))"
-        confirm(text); announce(text)
+        say(colours.count == 1 ? "Copied \(colours[0])" : "Copied \(counted(colours.count, "colour"))")
     }
     private func rememberExportSize(_ popup: NSPopUpButton) -> ExportSize {
         exportSize = ExportSize.allCases[popup.indexOfSelectedItem]
@@ -1108,7 +1122,12 @@ struct Artwork: Equatable {
         } else if panel.runModal() == .OK, let folder = panel.url { exportTrials(chosen, to: folder, size: rememberExportSize(picker.popup)) }
     }
     func exportTrials(_ chosen: [Trial], to parent: URL, size: ExportSize = .standard) {
-        guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
+        guard !chosen.isEmpty else { return }
+        // Other work can start while the panel is open.
+        guard !exportingTrials, !makingTrials else {
+            error = Problem(title: "Your picks weren’t exported", message: "Meld was still \(makingTrials ? "making previews" : "exporting"). Export them again when that is done.")
+            return
+        }
         let task = CancellableJob(); trialExportJob = task
         beginWork(); exportingTrials = true; trialExportProgress = 0; trialExportTotal = chosen.count
         let photos = photoReader(task)
@@ -1137,7 +1156,7 @@ struct Artwork: Equatable {
                         if outcome.enlarged > 0 { text += " · \(outcome.enlarged) \(outcome.enlarged == 1 ? "is" : "are") enlarged beyond the photos’ own pixels" }
                         if outcome.lockedRecipes > 0 { text += " · \(counted(outcome.lockedRecipes, "recipe")) can’t be reopened because the photos changed" }
                         self.show(ExportResult(text: text, files: [folder]))
-                    } else if task.cancelled { self.confirm("Export stopped"); self.announce("Export stopped") }
+                    } else if task.cancelled { self.say("Export stopped") }
                     if let problem = outcome.problem(of: chosen.count) { self.error = problem }
                     // Photographs may also have come back since the last look.
                     if !outcome.missing.isEmpty || !self.photoProblems.isEmpty { self.checkPhotos(outcome.missing.map { $0.problem }) }
@@ -1156,27 +1175,34 @@ struct Artwork: Equatable {
     private func show(_ export: ExportResult) { result = export; announce(export.text) }
     func cancelTrialExport() { trialExportJob.cancel() }
     func export() {
+        guard let trial = editedTrial else { return }
         let p = NSSavePanel(); p.allowedContentTypes = [.png]
-        p.nameFieldStringValue = "Meld \(activeTitle ?? "image").png"
+        p.nameFieldStringValue = "Meld \(trial.title).png"
         p.message = "Export this picture with its recipe"
         let picker = ExportSize.picker(selected: exportSize)
         p.accessoryView = picker.view
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             p.beginSheetModal(for: window) { [weak self] response in
-                if let self, response == .OK, let url = p.url { self.export(to: url, size: self.rememberExportSize(picker.popup)) }
+                if let self, response == .OK, let url = p.url { self.export(trial, to: url, size: self.rememberExportSize(picker.popup)) }
             }
-        } else if p.runModal() == .OK, let url = p.url { export(to: url, size: rememberExportSize(picker.popup)) }
+        } else if p.runModal() == .OK, let url = p.url { export(trial, to: url, size: rememberExportSize(picker.popup)) }
     }
+    /// Exports the open preview as it is now.
     func export(to url: URL, size: ExportSize = .standard) {
-        guard !exporting, var trial = activeTrial else { return }
-        trial.art = art
+        if let trial = editedTrial { export(trial, to: url, size: size) }
+    }
+    func export(_ trial: Trial, to url: URL, size: ExportSize = .standard) {
+        guard !exporting else {
+            error = Problem(title: "This picture wasn’t exported", message: "Meld was still exporting another one. Export it again when that is done.")
+            return
+        }
         // The save panel asked about this PNG only if it was already there.
-        let snapshot = trial, replacing = FileManager.default.fileExists(atPath: url.path), render = renderExport
+        let replacing = FileManager.default.fileExists(atPath: url.path), render = renderExport
         beginWork(); exporting = true
         exportQueue.async { [weak self] in
             guard let self else { return }
             do {
-                let written = try autoreleasepool { try TrialExporter.write(snapshot, to: url, size: size, replacing: replacing, render: render, cancelled: { false })! }
+                let written = try autoreleasepool { try TrialExporter.write(trial, to: url, size: size, replacing: replacing, render: render, cancelled: { false })! }
                 DispatchQueue.main.async {
                     self.exporting = false
                     let renamed = written.unavailable == nil && written.url.lastPathComponent != url.lastPathComponent
@@ -1259,7 +1285,7 @@ struct Artwork: Equatable {
         guard let session else { return }
         let (contents, note) = session.load()
         if let contents { show(contents) }
-        sessionNote = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+        show(note, of: session); sessionUnheard = true
         watchSession()
         // Pictures that could not be read are gone from the next file, so write it once.
         if contents != nil && note != nil { sessionChanged() }
@@ -1269,6 +1295,15 @@ struct Artwork: Equatable {
             (workspace, workspace.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in
                 if let self, !self.photoProblems.isEmpty { self.checkPhotos() }
             })]
+    }
+    private func show(_ note: String?, of session: SessionStore) {
+        sessionNote = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+    }
+    private func announceSession() { for text in [sessionProblem, sessionNote].compactMap({ $0 }) { announce(text) } }
+    /// Announces what went wrong at launch, once there is a window that VoiceOver can read it from.
+    func windowOpened() {
+        guard sessionUnheard else { return }
+        sessionUnheard = false; announceSession()
     }
     private func show(_ contents: SessionStore.Contents) {
         trials = contents.trials; favouriteTrials = contents.picks; groups = contents.groups; staleThumbnails = contents.stale
@@ -1331,7 +1366,7 @@ struct Artwork: Equatable {
         let (contents, note) = session.load()
         replaceSession(with: contents ?? SessionStore.Contents(aspect: batchAspect))
         if note == nil { finish("Previous session restored") }
-        sessionNote = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+        show(note, of: session); announceSession()
     }
     /// Leaves the open preview and saves everything. Returns whether that worked.
     private func closeSession() -> Bool {

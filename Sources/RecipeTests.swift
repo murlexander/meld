@@ -274,7 +274,7 @@ enum RecipeTests {
                 test(art, style, "\(style) \(seed) sliders \(value)")
             }
         }}
-        // Every slider and stepper under More controls at its lowest and highest value.
+        // Every slider and stepper in the Canvas tab at its lowest and highest value.
         for high in [false, true] { for kind in StructureKind.allCases {
             func end(_ range: ClosedRange<Double>) -> Double { high ? range.upperBound : range.lowerBound }
             var photo = materials[0].layer, art = Artwork()
