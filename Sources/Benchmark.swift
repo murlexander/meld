@@ -37,14 +37,14 @@ enum Benchmark {
             let studio = Studio(restoreSource: false, starter: false)
             var seeds = RecipeRandom(seed: UInt64(run))
             studio.nextSeed = { seeds.next() }
-            studio.setSourceFolder(folder, scan: false)
+            studio.setSourceFolder(folder)
             let start = Date()
             studio.makeTrials()
             wait { !studio.trials.isEmpty || !studio.makingTrials }
             let first = Date().timeIntervalSince(start)
             wait { !studio.makingTrials }
             let all = Date().timeIntervalSince(start)
-            guard studio.trials.count == 36 else { fputs("FAIL: \(studio.trials.count) previews; \(studio.error ?? "")\n", stderr); exit(1) }
+            guard studio.trials.count == 36 else { fputs("FAIL: \(studio.trials.count) previews; \(studio.error?.description ?? "")\n", stderr); exit(1) }
             let afterSet = footprint()
             let openStart = Date()
             studio.openTrial(studio.trials[0].id)
@@ -81,7 +81,7 @@ enum Benchmark {
         let recovery = Studio(restoreSource: false, starter: false, session: SessionStore(output.appendingPathComponent("session")))
         var seeds = RecipeRandom(seed: 1)
         recovery.nextSeed = { seeds.next() }
-        recovery.setSourceFolder(folder, scan: false); recovery.makeTrials(); wait { !recovery.makingTrials }
+        recovery.setSourceFolder(folder); recovery.makeTrials(); wait { !recovery.makingTrials }
         recovery.saveNow()
         func reportSession(_ name: String) {
             let home = output.appendingPathComponent("copy-\(name)"), pictures = home.appendingPathComponent("Session/Thumbnails").path

@@ -1,5 +1,30 @@
 # Verification
 
+## Version 0.9, 22 December 2026
+
+All 826 rendering and session checks passed on the release build, in one run. The 0.8 code passed 651. 129 of the new checks run the command line.
+
+**Interface.** `--ui-snapshot` photographed the real window in 64 states, light and dark, and every picture was looked at. With every panel open the window still fits in 900 × 652 points. The self-test reads the names, identifiers and actions of the main controls from the real accessibility tree, and sends real key events for F, D and V.
+
+**Review fixes.** An independent review found twelve faults. Most of the faults in behaviour were reproduced before they were fixed. Three small ones (Reset to Original, the missing “Updating…” and the silent stop while photos are read) were confirmed in the code only. The one that lost work, a second Start Fresh that replaced adjusted previews, has a check of its own. Clicks on a layer, its eye button and the start of a drag were simulated in a window that was never in front. Reordering starts the same way with and without the new click on a selected layer.
+
+**A crash in the self-test.** One run of the session checks crashed, because a session store was released by its own last save. The app keeps its store until it quits, so this could only happen in tests. It is fixed, and the session checks have passed in every run since.
+
+**Speed.** Main-thread time from two alternating runs of `--ui-benchmark` per build, medians in milliseconds.
+
+| Action | 0.8 | 0.9 |
+| --- | ---: | ---: |
+| Slider tick | 6.9 | 6.5 |
+| Next preview | 36 | 28 |
+| Open a preview | 297 | 311 |
+| Set of 36 | 281 | 311 |
+| Back to the grid | 128 | 165 |
+| Launch with 36 previews saved | 115 | 155 |
+
+Most of the extra time in the grid comes from the choice between all previews and picks in the toolbar, which takes about 30 ms to build.
+
+**Not checked.** VoiceOver itself was not run, so nobody has heard the announcements. No one has used this version by hand: a real mouse drag of a layer, the export panels and the active window's teal controls were not tried. The optional RAW check was not run. The arrows beside Make 36 Previews and Make 12 Variations have no name for VoiceOver, because SwiftUI can't give them one.
+
 ## Version 0.8, 22 December 2026
 
 All 651 rendering and session checks passed on the optimized build. The 0.7 code passed 472. The new checks cover session recovery. Each code commit was built and passed the self-test on its own. Source photos were only read, as copies.

@@ -172,6 +172,8 @@ extension Warp: Codable {
 }
 /// "1 pick", "2 picks".
 func counted(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
+/// "91%", rounded the same way everywhere.
+func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
 
 struct Artwork: Equatable {
     static let aspects = ["Square", "Portrait", "Landscape"]
@@ -191,18 +193,25 @@ struct Artwork: Equatable {
     var selected: UUID?
     var preview: NSImage?
     var rendering = false
-    var error: String?
-    var status = "Ready to play"
+    /// The open picture has been rendering for so long that it is worth saying.
+    private(set) var updating = false
+    /// The last failed command, until its alert is closed.
+    var error: Problem?
+    /// The last export, until it is dismissed or other work begins.
+    var result: ExportResult?
+    /// What could not be read of the saved session, until it is dismissed.
+    var sessionNote: String?
+    @ObservationIgnored private var sessionUnheard = false
+    /// Something that just happened, shown for a few seconds.
+    private(set) var confirmation: String?
+    @ObservationIgnored private var confirmationEnd: DispatchWorkItem?
+    /// Tells VoiceOver that work has ended. Alerts are read by the system.
+    @ObservationIgnored var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
     var revision = 0
     var comparing = false
     var exporting = false
     private(set) var sourceFolder: URL?
-    private(set) var sourceCount = 0
-    private(set) var sourceScanning = false
-    private(set) var gathering = false
-    private(set) var surpriseRevision = 0
     private(set) var importing = false
-    private(set) var sourceMessage = "Choose a folder for Surprise me."
     private(set) var trials: [Trial] = []
     private(set) var trialsFolder: URL?
     var favouriteTrials: Set<UUID> = []
@@ -210,15 +219,24 @@ struct Artwork: Equatable {
     private(set) var activeTrialID: UUID?
     var batchAspect = "Square"
     private(set) var refinement = Refinement()
+    /// Refine's panels stay as arranged while Meld runs. Choosing Layer opens the sidebar, and it
+    /// stays closed if it is closed there.
+    var tab = InspectorTab.adjust { didSet { if tab == .layer && oldValue != .layer { layersShown = true } } }
+    var inspectorShown = true
+    var layersShown = false
     private(set) var makingTrials = false
     private(set) var trialProgress = 0
     private(set) var trialMessage = ""
+    /// Photographs of the last set that couldn't be opened, for the command line.
+    @ObservationIgnored private(set) var unreadablePhotos: [URL] = []
     private(set) var exportingTrials = false
     private(set) var trialExportProgress = 0
     private(set) var trialExportTotal = 0
-    /// Grid rows, newest first. A new set keeps earlier picks in their original rows.
+    /// Grid rows, newest first. A new set keeps earlier picks and adjusted previews in their original rows.
     private(set) var groups: [TrialGroup] = []
     var gridSelection: UUID?
+    /// The selection when the row being made was started.
+    @ObservationIgnored private var selectionBeforeRow: UUID?
     var picksOnly = false { didSet { keepSelectionVisible() } }
     /// Main colours of the refined preview as displayed (before any value study).
     private(set) var palette: [Ink] = []
@@ -227,6 +245,14 @@ struct Artwork: Equatable {
     /// Grid thumbnail width in points; preview thumbnails are 480 pixels, sharp up to 240 points on Retina.
     static let thumbnailSizes: [Double] = [130, 170, 210, 250]
     private(set) var thumbnailSize = 170.0
+    private(set) var canvasZoom = CanvasZoomRequest()
+    /// Zooms the picture in Refine, and the thumbnails in the grid.
+    func zoom(_ step: Int) {
+        if stage == .refine { canvasZoom = CanvasZoomRequest(step: step, count: canvasZoom.count + 1) } else { zoomThumbnails(step) }
+    }
+    func canZoom(_ step: Int) -> Bool {
+        stage == .refine || stage == .previews && thumbnailSize != (step > 0 ? Self.thumbnailSizes.last : Self.thumbnailSizes.first)
+    }
     func zoomThumbnails(_ step: Int) {
         let sizes = Self.thumbnailSizes
         let index = sizes.firstIndex(of: thumbnailSize) ?? 1
@@ -247,12 +273,6 @@ struct Artwork: Equatable {
     @ObservationIgnored private var trialExportJob = CancellableJob()
     private let materialsQueue = DispatchQueue(label: "Meld.materials", qos: .userInitiated)
     private let materialLoader = MaterialLoader()
-    @ObservationIgnored private var scanToken = UUID()
-    @ObservationIgnored private var scanJob = CancellableJob()
-    @ObservationIgnored private var surpriseToken = UUID()
-    @ObservationIgnored private var surpriseJob = CancellableJob()
-    @ObservationIgnored private var lastMaterials: Set<URL> = []
-    @ObservationIgnored private var lastStyle: CompositionStyle?
     @ObservationIgnored private var pendingImports = 0
     private let restoreSource: Bool
     private let defaults: UserDefaults
@@ -320,7 +340,6 @@ struct Artwork: Equatable {
             // Looking up the bookmark, or even the path, could wake a drive or ask for permission.
             if let path = defaults.string(forKey: "source.path") {
                 sourceFolder = URL(fileURLWithPath: path, isDirectory: true)
-                sourceMessage = "Subfolders and RAW files are included."
                 sourceBookmark = defaults.data(forKey: "source.bookmark")
             }
         }
@@ -342,13 +361,14 @@ struct Artwork: Equatable {
             defaults.set(bookmark, forKey: "source.bookmark")
         }
     }
-    var materialsBusy: Bool { gathering || sourceScanning || importing || readingPhotos }
+    var materialsBusy: Bool { importing || readingPhotos }
+    /// Opens the folder panel in place. The grid, its selection and work under way stay as they are.
     func chooseSourceFolder() {
         findSourceFolder()
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false; panel.prompt = "Use this folder"
-        panel.message = "Choose photos, RAW files, or textures for your previews"
+        panel.allowsMultipleSelection = false; panel.prompt = "Use Folder"
+        panel.message = "Choose a folder of photos for the next set. RAW files and subfolders are included."
         panel.directoryURL = sourceFolder
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window) { [weak self] result in
@@ -356,54 +376,24 @@ struct Artwork: Equatable {
             }
         } else if panel.runModal() == .OK, let url = panel.url { setSourceFolder(url) }
     }
-    func setSourceFolder(_ url: URL, scan: Bool = true) {
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .material
-        cancelTrials(); cancelPhotos()
-        scanJob.cancel()
-        scanToken = UUID(); sourceScanning = false
-        surpriseJob.cancel()
-        surpriseToken = UUID(); gathering = false; lastMaterials = []; lastStyle = nil
-        sourceFolder = url; sourceCount = 0; sourceBookmark = nil
+    /// Uses a folder dropped on the start screen. Returns false for anything else.
+    func dropFolder(_ urls: [URL]) -> Bool {
+        guard let folder = urls.first(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }) else { return false }
+        setSourceFolder(folder)
+        return true
+    }
+    /// The folder for the next set, and where moved photographs are looked for. It is read when a set
+    /// is made.
+    func setSourceFolder(_ url: URL) {
+        sourceFolder = url; sourceBookmark = nil
         rememberSource(url)
         if !photoProblems.isEmpty { checkPhotos() }
-        if scan { refreshSource() }
-        else { sourceMessage = "Subfolders and RAW files are included." }
-    }
-    func clearSourceFolder() {
-        cancelTrials()
-        scanJob.cancel(); surpriseJob.cancel()
-        scanToken = UUID(); surpriseToken = UUID(); sourceScanning = false; gathering = false
-        sourceFolder = nil; sourceCount = 0; sourceBookmark = nil; lastMaterials = []; sourceMessage = "Choose a folder for Surprise me."
-        if restoreSource {
-            defaults.removeObject(forKey: "source.path")
-            defaults.removeObject(forKey: "source.bookmark")
-        }
-    }
-    func refreshSource() {
-        findSourceFolder()
-        guard let folder = sourceFolder else { return }
-        scanJob.cancel(); let task = CancellableJob(); scanJob = task
-        scanToken = UUID(); let token = scanToken
-        sourceScanning = true; sourceMessage = "Looking for images…"
-        materialsQueue.async { [weak self] in
-            let result = Result { try MaterialLoader.scan(folder, cancelled: { task.cancelled }) }
-            DispatchQueue.main.async {
-                guard let self, self.scanToken == token else { return }
-                self.sourceScanning = false
-                switch result {
-                case .success(let scan):
-                    self.sourceCount = scan.urls.count
-                    self.sourceMessage = scan.urls.isEmpty ? "No image files found." : "\(scan.urls.count) image files, including RAW"
-                    if scan.unreadableFolders > 0 { self.sourceMessage += " · Some folders unavailable" }
-                case .failure: self.sourceCount = 0; self.sourceMessage = "Folder unavailable. Choose it again."
-                }
-            }
-        }
     }
     func change(_ key: String, _ body: (inout Artwork) -> Void) {
         let old = art
         body(&art)
         guard art != old else { return }
+        if comparing { comparing = false } // An edit of a hidden picture would look like a broken control.
         if key != lastKey || Date().timeIntervalSince(lastChange) > 0.45 {
             history.append(old)
             refinementHistory.append(refinement)
@@ -419,6 +409,23 @@ struct Artwork: Equatable {
             if let i = a.layers.firstIndex(where: { $0.id == id }) { body(&a.layers[i]) }
         }
     }
+    /// What the canvas shows instead of the adjusted picture in colour, or nil.
+    var canvasLabel: String? {
+        let views = (comparing ? ["Original"] : []) + (study == .colour ? [] : [study.rawValue])
+        return views.isEmpty ? nil : views.joined(separator: " · ")
+    }
+    /// Shows the generated picture instead of the adjusted one, until it is switched off or an edit is made.
+    func showOriginal(_ on: Bool) {
+        guard comparing != on else { return }
+        comparing = on; schedule()
+    }
+    /// Twist and bulge turn around this point. Without either, moving it would change nothing in
+    /// sight, and the preview would count as adjusted.
+    var hasWarpCentre: Bool { art.warp.twist != 0 || art.warp.bulge != 0 }
+    func moveWarpCentre(x: Double, y: Double) {
+        guard hasWarpCentre, !comparing else { return }
+        change("warp-center") { $0.warp.centerX = min(1, max(0, x)); $0.warp.centerY = min(1, max(0, y)) }
+    }
     func undo() {
         guard let previous = history.popLast() else { return }
         future.append(art); refinementFuture.append(refinement)
@@ -430,13 +437,17 @@ struct Artwork: Equatable {
         art = next; refinement = refinementFuture.popLast() ?? Refinement(); finishHistory()
     }
     private func finishHistory() {
+        if comparing { comparing = false }
         lastKey = ""; revision += 1
         if !art.layers.contains(where: { $0.id == selected }) { selected = art.layers.last?.id }
         schedule()
     }
     func addPattern(_ type: Material) {
-        let l = Layer(name: type.label, material: type, opacity: 0.55, blend: .multiply)
+        let l = Layer.starting(type)
         change("add-\(UUID())") { $0.layers.append(l) }; selected = l.id
+    }
+    func toggleVisible(_ id: UUID) {
+        change("visible-\(id)-\(UUID())") { a in if let i = a.layers.firstIndex(where: { $0.id == id }) { a.layers[i].visible.toggle() } }
     }
     func remove() {
         guard let id = selected else { return }
@@ -459,16 +470,16 @@ struct Artwork: Equatable {
     func importImages(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         guard !urls.contains(where: { $0.pathExtension.lowercased() == "meld" }) else {
-            error = "Meld project files are no longer supported. Add images or textures instead."
+            error = Problem(title: "Meld project files can’t be opened", message: "Meld no longer uses project files. Add images instead.")
             return
         }
         let recipes = urls.filter { $0.lastPathComponent.lowercased().hasSuffix(".recipe.json") }
         guard recipes.isEmpty else {
             openRecipes(recipes)
-            if recipes.count < urls.count { error = "Only the recipes were opened. Add photos on their own." }
+            if recipes.count < urls.count { error = Problem(title: "Only the recipes were opened", message: "Add the other files on their own.") }
             return
         }
-        pendingImports += 1; importing = true; status = "Loading images…"
+        pendingImports += 1; importing = true
         materialsQueue.async { [weak self] in
             guard let self else { return }
             var layers: [Layer] = []; var failed: [String] = []
@@ -482,10 +493,13 @@ struct Artwork: Equatable {
                 self.pendingImports -= 1; self.importing = self.pendingImports > 0
                 if !layers.isEmpty {
                     self.change("import-\(UUID())") { $0.layers.append(contentsOf: layers) }; self.selected = layers.last?.id
-                    self.status = "Added \(layers.count) image\(layers.count == 1 ? "" : "s")"
+                    self.tab = .layer
+                    self.say("Added \(counted(layers.count, "image"))")
                 }
                 if !failed.isEmpty {
-                    self.error = "Couldn’t open: \(failed.prefix(3).joined(separator: ", ")). RAW support depends on the camera and macOS decoder; try JPEG or TIFF copies for unsupported files."
+                    self.error = Problem(title: failed.count == 1 ? "Couldn’t add \(failed[0])" : "Couldn’t add \(failed.count) images",
+                                         message: (failed.count == 1 ? "" : failed.prefix(3).joined(separator: ", ") + (failed.count > 3 ? " and \(failed.count - 3) more. " : ". "))
+                                             + "macOS may not read this kind of file. Try a JPEG or TIFF copy.")
                 }
             }
         }
@@ -497,7 +511,7 @@ struct Artwork: Equatable {
         // for newly generated textures and files from cloud-backed folders.
         p.allowedContentTypes = []; p.allowsOtherFileTypes = true
         p.canChooseFiles = true; p.canChooseDirectories = false; p.allowsMultipleSelection = true
-        p.message = "Add pictures or textures to your experiment"
+        p.message = "Choose images to add as layers"
         if let window = NSApp.keyWindow {
             p.beginSheetModal(for: window) { [weak self] response in
                 if response == .OK { self?.importImages(p.urls) }
@@ -546,6 +560,10 @@ struct Artwork: Equatable {
         pendingPreview = nil; previewInFlight = true; lastPreviewStart = Date()
         let draft = request.interactive && Date().timeIntervalSince(lastPreviewChange) < 0.12
         let edge = draft ? min(640, request.scope.edge) : request.scope.edge
+        let start = lastPreviewStart
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if let self, self.previewInFlight, self.rendering, self.lastPreviewStart == start, !self.updating { self.updating = true }
+        }
         queue.async { [weak self] in
             guard let self else { return }
             let (image, palette): (CGImage?, [Ink]?) = autoreleasepool {
@@ -559,7 +577,7 @@ struct Artwork: Equatable {
                 if self.previewScope == request.scope {
                     self.preview = image.map { NSImage(cgImage: $0, size: .zero) }
                     if let palette { self.palette = palette }
-                    if image == nil { self.error = "The preview couldn’t render. Try undoing the last change." }
+                    if image == nil { self.error = Problem(title: "This picture can’t be shown", message: "It couldn’t be rendered. Undo the last change and try again.") }
                     if draft && self.generation == request.token {
                         self.pendingPreview = PreviewRequest(art: request.art, scope: request.scope,
                                                              token: request.token, interactive: false)
@@ -569,115 +587,40 @@ struct Artwork: Equatable {
                     let delay = self.pendingPreview?.interactive == false && draft
                         ? max(0, 0.12 - Date().timeIntervalSince(self.lastPreviewChange)) : 0
                     self.wakePreview(after: delay)
-                } else { self.rendering = false }
+                } else { self.endRendering() }
             }
         }
     }
     private func cancelPreview() {
         generation += 1; previewVisit += 1; previewScope = nil; pendingPreview = nil
-        previewWake?.cancel(); previewWake = nil; previewWakeDate = nil; rendering = false
+        previewWake?.cancel(); previewWake = nil; previewWakeDate = nil; endRendering()
+    }
+    private func endRendering() {
+        rendering = false
+        if updating { updating = false }
     }
     func loadStarter(record: Bool = true) {
         let base = Layer(name: "Colour study", material: .image, image: Renderer.starterPNG().flatMap { SourceImage(data: $0) })
         let rings = Layer(name: "Rings", material: .rings, opacity: 0.35, blend: .softLight, rotation: -18, frequency: 13, ink: Ink(0.09,0.18,0.35), paper: Ink(0.95,0.69,0.3))
         var next = Artwork(); next.layers = [base, rings]; next.warp.wave = 0.13; next.warp.twist = 0.3
         if record { change("starter-\(UUID())") { $0 = next } } else { art = next; schedule() }
-        selected = base.id; status = "A starting point. Make it yours."
+        selected = base.id
     }
     func newCanvas() {
-        change("new") { $0 = Artwork() }; selected = nil; status = "Drop in an image, or add a pattern"
+        change("new") { $0 = Artwork() }; selected = nil
     }
-    func randomize() {
-        guard !materialsBusy else { return }
-        findSourceFolder()
-        if let folder = sourceFolder { surpriseFromFolder(folder); return }
-        change("shuffle-\(UUID())") { Self.shuffleEffects(&$0) }
-        status = "Another possibility. Undo takes you back."
-    }
-    private static func shuffleEffects(_ a: inout Artwork) {
-        a.warp = Warp()
-        switch Int.random(in: 0...3) {
-        case 0: a.warp.wave = Double.random(in: 0.17...0.4); a.warp.wavelength = Double.random(in: 1.4...4.5)
-        case 1: a.warp.twist = [-1.0, 1.0].randomElement()! * Double.random(in: 1.2...2.7); a.warp.bulge = Double.random(in: -0.2...0.35)
-        case 2: a.warp.pixel = Double.random(in: 0.35...0.9)
-        default: a.warp.wave = Double.random(in: 0.02...0.08); a.warp.contrast = Double.random(in: 0.85...1.15)
-        }
-        a.warp.saturation = Double.random(in: 0.8...1.25)
-        a.warp.centerX = Double.random(in: 0.25...0.75); a.warp.centerY = Double.random(in: 0.25...0.75)
-        for i in a.layers.indices where a.layers[i].material != .image {
-            a.layers[i].rotation = Double.random(in: -90...90)
-            a.layers[i].frequency = Double.random(in: 5...28)
-            a.layers[i].opacity = Double.random(in: 0.2...0.7)
-        }
-    }
-    private func surpriseFromFolder(_ folder: URL) {
-        surpriseJob.cancel(); let task = CancellableJob(); surpriseJob = task
-        gathering = true; surpriseToken = UUID()
-        let token = surpriseToken; let startingRevision = revision; let previous = lastMaterials
-        let style = CompositionStyle.allCases.filter { $0 != lastStyle }.randomElement()!
-        let snapshot = art
-        status = "Gathering material…"
-        materialsQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let scan = try MaterialLoader.scan(folder, cancelled: { task.cancelled })
-                let shuffled = scan.urls.shuffled()
-                // Prefer a fresh set when the library has enough choices.
-                let candidates = shuffled.filter { !previous.contains($0) } + shuffled.filter { previous.contains($0) }
-                let wanted = min(candidates.count, Int.random(in: 2...3))
-                var loaded: [LoadedMaterial] = []; var used: Set<URL> = []; var failed = 0
-                for url in candidates.prefix(32) {
-                    if task.cancelled { return }
-                    if loaded.count >= wanted { break }
-                    autoreleasepool {
-                        if let material = self.materialLoader.load(url, cancelled: { task.cancelled }) { loaded.append(material); used.insert(url) }
-                        else { failed += 1 }
-                    }
-                }
-                guard !task.cancelled else { return }
-                let composition = TrialGenerator.compose(loaded.map { PreparedMaterial($0.layer) },
-                    style: style, aspect: snapshot.aspect, seed: UInt64.random(in: 0...UInt64.max))
-                DispatchQueue.main.async {
-                    guard self.surpriseToken == token else { return }
-                    self.gathering = false; self.sourceCount = scan.urls.count
-                    self.sourceMessage = scan.urls.isEmpty ? "No image files found." : "\(scan.urls.count) image files, including RAW"
-                    guard self.revision == startingRevision else {
-                        self.status = "Canvas changed while gathering. Try Surprise me again."; return
-                    }
-                    guard !loaded.isEmpty else {
-                        self.status = "Your canvas is unchanged."
-                        self.error = scan.urls.isEmpty ? "No image files found in this folder or its subfolders. Choose another folder." : "Couldn’t open any of the sampled files. Unsupported RAWs may need JPEG or TIFF copies."
-                        return
-                    }
-                    self.lastMaterials = used
-                    self.lastStyle = style
-                    self.change("surprise-\(UUID())") { $0 = composition }
-                    self.selected = composition.layers.first(where: { $0.material == .image })?.id
-                    // Comparing should not accidentally conceal the new effects.
-                    if self.comparing { self.comparing = false; self.schedule() }
-                    self.status = "\(style.rawValue) · \(loaded.count) source image\(loaded.count == 1 ? "" : "s"). Undo takes you back."
-                    if failed > 0 { self.status += " Skipped \(failed) unreadable." }
-                    self.surpriseRevision += 1
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    guard self.surpriseToken == token else { return }
-                    self.gathering = false; self.sourceMessage = "Folder unavailable. Choose it again."
-                    self.error = "Couldn’t read your source folder. Choose it again if it moved, or reconnect its drive."
-                }
-            }
-        }
-    }
+    /// Replaces the distortion, and nothing else.
     func preset(_ name: String) {
-        let kind = StructureKind(rawValue: name.lowercased()) ?? .none, palette = palette
         change("preset-\(name)") { a in
-            a.warp = Warp(); a.structure = kind == .none ? Structure() : .starting(kind, palette: palette)
+            var warp = Warp()
+            warp.saturation = a.warp.saturation; warp.contrast = a.warp.contrast
             switch name {
-            case "Flow": a.warp.wave = 0.32; a.warp.wavelength = 3.2; a.warp.twist = 0.7
-            case "Vortex": a.warp.twist = 2.4; a.warp.bulge = 0.35
-            case "Blocks": a.warp.pixel = 0.27; a.warp.saturation = 1.3; a.warp.contrast = 1.1
+            case "Flow": warp.wave = 0.32; warp.wavelength = 3.2; warp.twist = 0.7
+            case "Vortex": warp.twist = 2.4; warp.bulge = 0.35
+            case "Blocks": warp.pixel = 0.27
             default: break
             }
+            a.warp = warp
         }
     }
     func showTrials() {
@@ -685,19 +628,18 @@ struct Artwork: Equatable {
         cancelPhotos(); storeActiveTrial(); cancelPreview(); activeTrialID = nil
         stage = trials.isEmpty && !makingTrials ? .material : .previews
     }
-    func chooseMaterial() {
-        cancelTrials(); cancelPhotos()
-        gridSelection = nil
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .material
-    }
+    /// Not in Refine, where a new set could replace the preview being looked at.
+    var canMakeTrials: Bool { sourceFolder != nil && stage != .refine && !materialsBusy && !makingTrials && !exportingTrials }
     func makeTrials(count: Int = 36) {
+        guard canMakeTrials else { return }
         findSourceFolder()
-        guard let folder = sourceFolder, !materialsBusy, !makingTrials, !exportingTrials else { return }
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews
+        guard let folder = sourceFolder else { return }
+        stage = .previews; selectionBeforeRow = gridSelection
+        beginWork()
         // The interface offers one useful batch size. A bound also protects programmatic calls.
         let count = min(48, max(1, count))
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
-        makingTrials = true; trialProgress = 0; trialMessage = "Gathering images…"
+        makingTrials = true; trialProgress = 0; trialMessage = "Reading photos…"
         let aspect = batchAspect
         let seed = nextSeed()
         let group = TrialGroup(id: nextGroupID, title: "Set \(setCount + 1) · \(folder.lastPathComponent) · \(aspect)")
@@ -719,7 +661,7 @@ struct Artwork: Equatable {
                                                 cancelled: { task.cancelled }) { loadedCount in
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled, !started else { return }
-                        self.trialMessage = "Gathering images · \(loadedCount) ready"
+                        self.trialMessage = "Reading photos: \(loadedCount) ready"
                     }
                 }
                 let initial = gatherer.pool(atLeast: poolSize(0))
@@ -727,10 +669,11 @@ struct Artwork: Equatable {
                 guard !initial.isEmpty else {
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled else { return }
-                        self.makingTrials = false
-                        self.sourceCount = scan.urls.count
-                        self.trialMessage = "No usable images found."
-                        self.error = scan.urls.isEmpty ? "No images found in this folder or its subfolders. Choose another folder." : "Couldn’t open the sampled images. Unsupported RAW files may need JPEG or TIFF copies."
+                        self.endTrials()
+                        self.trialMessage = ""
+                        self.error = scan.urls.isEmpty
+                            ? Problem(title: "No photos in “\(folder.lastPathComponent)”", message: "Its subfolders have none either. Choose another folder.", choosesFolder: true)
+                            : Problem(title: "The photos in “\(folder.lastPathComponent)” can’t be opened", message: "macOS may not read these files. Choose another folder, or make JPEG or TIFF copies.", choosesFolder: true)
                     }
                     return
                 }
@@ -752,51 +695,92 @@ struct Artwork: Equatable {
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled else { return }
                         if first {
-                            // Replace the previous set, keeping its picks in their own rows.
-                            self.keepOnlyPicks()
-                            self.groups.insert(group, at: 0); self.setCount += 1
+                            // Replace the previous set, keeping picks and adjusted previews in their own rows.
+                            self.keepOnlyWork()
+                            self.setCount += 1
                             self.trialsFolder = folder; self.trialProgress = 0; started = true
                         }
                         self.append(trial, to: group)
-                        self.trialMessage = "Making previews · \(self.trialProgress) of \(count)"
+                        self.trialMessage = "Making previews: \(self.trialProgress) of \(count)"
                     }
                 }
                 if task.cancelled { return }
                 let pool = gatherer.pool(atLeast: poolSize(count - 1)), skipped = gatherer.skipped
                 let loadedCount = pool.count
+                DispatchQueue.main.async { self.unreadablePhotos = gatherer.unreadable }
                 DispatchQueue.main.async {
                     guard self.trialJob === task, !task.cancelled else { return }
-                    self.makingTrials = false; self.sourceCount = scan.urls.count
-                    self.sourceMessage = "\(scan.urls.count) image files, including RAW"
-                    self.trialMessage = "\(counted(produced, "preview")) · \(counted(loadedCount, "source image"))"
-                    if skipped > 0 { self.trialMessage += " · \(skipped) unreadable skipped" }
-                    if scan.unreadableFolders > 0 { self.trialMessage += " · Some folders unavailable" }
-                    if produced == 0 { self.error = "The previews couldn’t render. Your previous previews are unchanged." }
-                    self.status = self.trialMessage
+                    self.endTrials()
+                    guard produced > 0 else { self.failed("No previews were made"); return }
+                    self.finish("\(counted(produced, "preview")) from \(counted(loadedCount, "photo"))"
+                                + (skipped > 0 ? " · \(skipped) unreadable skipped" : "") + (scan.unreadableFolders > 0 ? " · some folders unavailable" : ""))
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard self.trialJob === task, !task.cancelled else { return }
-                    self.makingTrials = false; self.trialMessage = "Folder unavailable."
-                    self.error = "Couldn’t read the source folder. Choose it again or reconnect its drive."
+                    self.endTrials(); self.trialMessage = ""
+                    self.error = Problem(title: "Couldn’t read “\(folder.lastPathComponent)”", message: "Reconnect its drive, or choose the folder again.", choosesFolder: true)
                 }
             }
         }
     }
+    /// The work under way, or nil.
+    var progress: String? {
+        if exportingTrials { return "Exporting \(trialExportProgress) of \(trialExportTotal)…" }
+        if makingTrials { return trialMessage }
+        return importing ? "Adding images…" : readingPhotos ? "Reading photos…" : exporting ? "Exporting…" : updating ? "Updating…" : nil
+    }
+    var hasMessage: Bool { sessionProblem != nil || sessionNote != nil || result != nil }
+    /// Shows what just happened for a few seconds, and tells VoiceOver.
+    private func say(_ text: String) {
+        confirmationEnd?.cancel(); confirmation = text; announce(text)
+        let end = DispatchWorkItem { [weak self] in self?.confirmation = nil }
+        confirmationEnd = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: end)
+    }
+    /// The end of a row, a session change or a stopped job. The grid's status keeps it as a tooltip.
+    private func finish(_ text: String) { trialMessage = text; say(text) }
+    /// New work replaces what the last one left on screen.
+    private func beginWork() {
+        if result != nil { result = nil }
+        confirmationEnd?.cancel()
+        if confirmation != nil { confirmation = nil }
+    }
+    var canStop: Bool { makingTrials || exportingTrials || readingPhotos }
+    /// Stops what is under way and keeps what is finished.
+    func stop() {
+        if makingTrials { cancelTrials() }
+        if exportingTrials { cancelTrialExport() }
+        if readingPhotos { cancelPhotos(); say("Stopped reading photos") }
+    }
     func cancelTrials() {
         guard makingTrials else { return }
-        trialJob.cancel(); makingTrials = false
-        trialMessage = trialProgress > 0 ? "Stopped at \(counted(trialProgress, "preview"))" : "Generation stopped"
+        trialJob.cancel(); endTrials()
+        finish(trialProgress > 0 ? "Stopped after \(counted(trialProgress, "preview"))" : "Stopped")
     }
-    private func keepOnlyPicks() {
-        trials.removeAll { !favouriteTrials.contains($0.id) }
+    private func failed(_ title: String) {
+        trialMessage = ""
+        error = Problem(title: title, message: "They couldn’t be rendered. Your other previews are unchanged.")
+    }
+    /// Without a single preview the start screen is all there is to show.
+    private func endTrials() {
+        makingTrials = false
+        if trials.isEmpty { stage = .material }
+    }
+    private func keepOnlyWork() {
+        trials.removeAll { !favouriteTrials.contains($0.id) && !$0.adjusted }
         groups.removeAll { group in !trials.contains { $0.group == group.id } }
         if let id = gridSelection, !trials.contains(where: { $0.id == id }) { gridSelection = nil }
     }
+    /// Adds a preview to a row. The first one brings the row into the grid and is selected, unless
+    /// another preview was selected while the row was being made.
     private func append(_ trial: Trial, to group: TrialGroup) {
         var trial = trial
         trial.number = nextTrialNumber; trial.group = group.id; nextTrialNumber += 1
         trials.append(trial); trialProgress += 1
+        guard groups.first?.id != group.id else { return }
+        groups.insert(group, at: 0); picksOnly = false
+        if gridSelection == nil || gridSelection == selectionBeforeRow { gridSelection = trial.id }
     }
     /// Grid order: newest row first, then generation order within a row.
     var orderedTrials: [Trial] {
@@ -860,10 +844,10 @@ struct Artwork: Equatable {
               ready(id, "vary", then: { [weak self] in self?.makeVariations(of: id, count: count, focus: focus) }) else { return }
         storeActiveTrial()
         guard let base = trials.first(where: { $0.id == id }) else { return }
-        cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false
+        cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false; selectionBeforeRow = gridSelection
         let count = min(48, max(1, count))
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
-        makingTrials = true; trialProgress = 0; trialMessage = "Making variations of \(base.title)…"
+        beginWork(); makingTrials = true; trialProgress = 0; trialMessage = "Making variations of \(base.title)…"
         let group = TrialGroup(id: nextGroupID, title: focus.title(base.title))
         nextGroupID += 1
         // The session's decoded images are the material pool; nothing is read from disk.
@@ -890,21 +874,19 @@ struct Artwork: Equatable {
                 }
             } deliver: { _, trial in
                 guard let trial, !task.cancelled else { return }
-                produced += 1; let first = produced == 1
+                produced += 1
                 DispatchQueue.main.async {
                     guard self.trialJob === task, !task.cancelled else { return }
-                    if first { self.groups.insert(group, at: 0) }
                     self.append(trial, to: group)
-                    self.trialMessage = "Making variations · \(self.trialProgress) of \(count)"
+                    self.trialMessage = "Making variations: \(self.trialProgress) of \(count)"
                 }
             }
             if task.cancelled { return }
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
-                self.makingTrials = false
-                self.trialMessage = "\(counted(produced, (focus == .everything ? "" : focus.rawValue + " ") + "variation")) of \(base.title)"
-                if produced == 0 { self.error = "The variations couldn’t render. Your previews are unchanged." }
-                self.status = self.trialMessage
+                self.endTrials()
+                guard produced > 0 else { self.failed("No variations were made"); return }
+                self.finish("\(counted(produced, (focus == .everything ? "" : focus.rawValue + " ") + "variation")) of \(base.title)")
             }
         }
     }
@@ -912,7 +894,7 @@ struct Artwork: Equatable {
     func openRecipePanel() {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = true
-        panel.message = "Choose recipes that Meld exported beside its PNGs"
+        panel.message = "Choose recipes that Meld exported beside its pictures"
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window) { [weak self] response in
                 if response == .OK { self?.openRecipes(panel.urls) }
@@ -924,16 +906,16 @@ struct Artwork: Equatable {
     /// read again and must be the file the recipe was made from; other recipes are refused.
     func openRecipes(_ urls: [URL]) {
         guard canOpenRecipes, !urls.isEmpty else { return }
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false
+        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false; selectionBeforeRow = gridSelection
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
-        makingTrials = true; trialProgress = 0; trialMessage = "Opening recipes…"
+        beginWork(); makingTrials = true; trialProgress = 0; trialMessage = "Opening recipes…"
         let group = TrialGroup(id: nextGroupID, title: "Recipes"), folder = sourceFolder
         nextGroupID += 1
         trialsQueue.async { [weak self] in
             guard let self else { return }
             let renderer = self.batchRenderer, reader = RecipeReader(folder: folder, cancelled: { task.cancelled })
             defer { renderer.context.clearCaches() }
-            var opened = 0, problems: [String] = [], differs = false
+            var opened = 0, problems: [String] = [], lostPhoto = false, differs = false
             for url in urls {
                 if task.cancelled { return }
                 do {
@@ -943,25 +925,27 @@ struct Artwork: Equatable {
                         return (Trial(number: 0, style: card.style, art: art, thumbnail: image), card.app)
                     }
                     if app.renderer != RecipeCard.currentRenderer || app.macOS != RecipeCard.currentApp.macOS { differs = true }
-                    opened += 1; let first = opened == 1
+                    opened += 1
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled else { return }
-                        if first { self.groups.insert(group, at: 0) }
                         self.append(trial, to: group); self.favouriteTrials.insert(trial.id)
-                        self.trialMessage = "Opening recipes · \(self.trialProgress) of \(urls.count)"
+                        self.trialMessage = "Opening recipes: \(self.trialProgress) of \(urls.count)"
                     }
-                } catch { problems.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+                } catch {
+                    if case RecipeCard.Problem.source = error { lostPhoto = true }
+                    problems.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
             }
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
-                self.makingTrials = false
-                self.trialMessage = "Opened \(counted(opened, "recipe"))"
-                if differs { self.trialMessage += " · made on another version, may look slightly different" }
-                self.status = self.trialMessage
+                self.endTrials()
+                self.trialMessage = ""
+                if opened > 0 { self.finish("Opened \(counted(opened, "recipe"))" + (differs ? " · made on another version, may look slightly different" : "")) }
                 if !problems.isEmpty {
-                    self.error = "Couldn’t open \(problems.count) of \(counted(urls.count, "recipe")).\n" + problems.prefix(3).joined(separator: "\n")
+                    self.error = Problem(title: urls.count == 1 ? "Couldn’t open this recipe" : "Couldn’t open \(problems.count) of \(urls.count) recipes",
+                                         message: problems.prefix(3).joined(separator: "\n") + (problems.count > 3 ? "\nand \(problems.count - 3) more" : "")
+                                             + (lostPhoto ? "\nIf your photos were moved, choose their new folder and open the recipe again." : ""), choosesFolder: lostPhoto)
                 }
-                if self.trials.isEmpty { self.stage = .material }
             }
         }
     }
@@ -982,12 +966,12 @@ struct Artwork: Equatable {
             }
             DispatchQueue.main.async {
                 self.copying = false
-                guard let data else { self.error = "Couldn’t copy the image."; return }
+                guard let data else { self.error = Problem(title: "Couldn’t copy \(title)", message: "The picture couldn’t be rendered."); return }
                 let item = NSPasteboardItem()
                 item.setData(data.png, forType: .png)
                 if let tiff = data.tiff { item.setData(tiff, forType: .tiff) }
                 self.pasteboard.clearContents(); self.pasteboard.writeObjects([item])
-                self.status = "Copied \(title)"
+                self.say("Copied \(title)")
             }
         }
     }
@@ -1040,8 +1024,10 @@ struct Artwork: Equatable {
         }
     }
     /// When a pick change or the Picks filter hides the selection, select its nearest visible neighbour.
+    /// Without a selection, select the first preview, so that the keyboard commands have one.
     private func keepSelectionVisible() {
-        guard stage == .previews, let id = gridSelection else { return }
+        guard stage == .previews else { return }
+        guard let id = gridSelection else { gridSelection = visibleTrials.first?.id; return }
         let visible = Set(visibleTrials.map(\.id))
         guard !visible.contains(id) else { return }
         let ordered = orderedTrials
@@ -1060,12 +1046,12 @@ struct Artwork: Equatable {
         history = []; future = []; refinementHistory = []; refinementFuture = []; lastKey = ""
         activeTrialID = id; gridSelection = id; stage = .refine; revision += 1; palette = []
         selected = trial.art.layers.first(where: { $0.material == .image })?.id
-        comparing = false; schedule()
-        surpriseRevision += 1; status = trial.title
+        comparing = false; confirmation = nil; schedule()
     }
     var activeTrial: Trial? { trials.first { $0.id == activeTrialID } }
-    /// The open preview's title with its current, not yet stored, adjustments.
-    var activeTitle: String? { activeTrial.map { var trial = $0; trial.art = art; return trial.title } }
+    var activeTitle: String? { editedTrial?.title }
+    /// The open preview with its current, not yet stored, adjustments.
+    private var editedTrial: Trial? { activeTrial.map { var trial = $0; trial.art = art; return trial } }
     func setRefinement(_ key: String, value: Double) {
         guard let original = activeTrial?.original, value.isFinite, ["distortion", "pattern", "colour"].contains(key) else { return }
         let previous = key == "distortion" ? refinement.distortion : key == "colour" ? refinement.colour : refinement.pattern
@@ -1076,10 +1062,20 @@ struct Artwork: Equatable {
         default: refinement.pattern = value
         }
     }
+    var canReset: Bool { activeTrial.map { $0.original != art || refinement != Refinement() } == true }
     func resetActiveTrial() {
         guard let trial = activeTrial else { return }
         change("reset-preview-\(UUID())") { $0 = trial.original }
         refinement = Refinement()
+    }
+    /// Puts the selected layer back where this preview was generated with it.
+    func resetPlacement() {
+        guard let layer = current else { return }
+        let art = art, original = activeTrial?.original
+        updateLayer("reset") { l in
+            for path in [\Layer.scale, \Layer.rotation, \Layer.x, \Layer.y, \Layer.stretch, \Layer.stretchAngle] { l[keyPath: path] = art.resetValue(path, of: layer, generated: original) }
+            l.tiles = original?.layers.first { $0.id == layer.id }?.tiles ?? 1
+        }
     }
     func storeActiveTrial() {
         guard let id = activeTrialID, let i = trials.firstIndex(where: { $0.id == id }) else { return }
@@ -1101,18 +1097,25 @@ struct Artwork: Equatable {
     }
     /// The size last chosen in an export panel.
     @ObservationIgnored private(set) lazy var exportSize = (restoreSource ? ExportSize(rawValue: defaults.integer(forKey: "export.size")) : nil) ?? .standard
+    func copyPalette() { copy(palette.map(\.hex)) }
+    func copyColour(_ ink: Ink) { copy([ink.hex]) }
+    private func copy(_ colours: [String]) {
+        pasteboard.clearContents(); pasteboard.setString(colours.joined(separator: "\n"), forType: .string)
+        say(colours.count == 1 ? "Copied \(colours[0])" : "Copied \(counted(colours.count, "colour"))")
+    }
     private func rememberExportSize(_ popup: NSPopUpButton) -> ExportSize {
         exportSize = ExportSize.allCases[popup.indexOfSelectedItem]
         if restoreSource { defaults.set(exportSize.rawValue, forKey: "export.size") }
         return exportSize
     }
+    var canExportPicks: Bool { !favouriteTrials.isEmpty && !makingTrials && !exportingTrials && !materialsBusy }
     func exportTrials() {
         storeActiveTrial()
         let chosen = trials.filter { favouriteTrials.contains($0.id) }
         guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
-        panel.canCreateDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "Export picks"
-        panel.message = "Export \(chosen.count) PNGs with their recipes and a contact sheet into a new folder"
+        panel.canCreateDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "Export Picks"
+        panel.message = "Export \(counted(chosen.count, "picture")) with recipes and a contact sheet into a new folder here"
         let picker = ExportSize.picker(selected: exportSize)
         panel.accessoryView = picker.view; panel.isAccessoryViewDisclosed = true
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
@@ -1122,9 +1125,14 @@ struct Artwork: Equatable {
         } else if panel.runModal() == .OK, let folder = panel.url { exportTrials(chosen, to: folder, size: rememberExportSize(picker.popup)) }
     }
     func exportTrials(_ chosen: [Trial], to parent: URL, size: ExportSize = .standard) {
-        guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
+        guard !chosen.isEmpty else { return }
+        // Other work can start while the panel is open.
+        guard !exportingTrials, !makingTrials else {
+            error = Problem(title: "Your picks weren’t exported", message: "Meld was still \(makingTrials ? "making previews" : "exporting"). Export them again when that is done.")
+            return
+        }
         let task = CancellableJob(); trialExportJob = task
-        exportingTrials = true; trialExportProgress = 0; trialExportTotal = chosen.count
+        beginWork(); exportingTrials = true; trialExportProgress = 0; trialExportTotal = chosen.count
         let photos = photoReader(task)
         exportQueue.async { [weak self] in
             guard let self else { return }
@@ -1145,16 +1153,14 @@ struct Artwork: Equatable {
                 let completed = outcome.exported.count, large = size == .large ? completed - outcome.unavailable.count : 0
                 DispatchQueue.main.async {
                     self.exportingTrials = false
-                    var status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(counted(completed, "preview"))"
-                    if large > 0 { status += "\(large < completed ? ", \(large)" : "") at \(size.rawValue) px" }
-                    if completed > 0 { status += " in \(folder.lastPathComponent)" }
-                    if outcome.enlarged > 0 { status += " · \(outcome.enlarged) \(outcome.enlarged == 1 ? "is" : "are") enlarged beyond the photos’ own pixels" }
-                    if outcome.lockedRecipes > 0 {
-                        status += " · \(outcome.lockedRecipes) recipe\(outcome.lockedRecipes == 1 ? "" : "s") can’t be reopened because the photos changed"
-                    }
-                    self.status = status
-                    self.trialMessage = self.status
-                    if let problems = outcome.problems { self.error = problems }
+                    if completed > 0 {
+                        var text = "\(task.cancelled ? "Stopped. Exported" : "Exported") \(counted(completed, "picture"))"
+                        if large > 0 { text += "\(large < completed ? ", \(large)" : "") at \(size.rawValue) px" }
+                        if outcome.enlarged > 0 { text += " · \(outcome.enlarged) \(outcome.enlarged == 1 ? "is" : "are") enlarged beyond the photos’ own pixels" }
+                        if outcome.lockedRecipes > 0 { text += " · \(counted(outcome.lockedRecipes, "recipe")) can’t be reopened because the photos changed" }
+                        self.show(ExportResult(text: text, files: [folder]))
+                    } else if task.cancelled { self.say("Export stopped") }
+                    if let problem = outcome.problem(of: chosen.count) { self.error = problem }
                     // Photographs may also have come back since the last look.
                     if !outcome.missing.isEmpty || !self.photoProblems.isEmpty { self.checkPhotos(outcome.missing.map { $0.problem }) }
                 }
@@ -1162,47 +1168,57 @@ struct Artwork: Equatable {
                 DispatchQueue.main.async {
                     self.exportingTrials = false
                     let saved = outcome.exported.count, reason = error.localizedDescription
-                    self.error = "Couldn’t finish exporting picks: \(reason)\(reason.hasSuffix(".") ? "" : ".") \(counted(saved, "PNG")) \(saved == 1 ? "was" : "were") saved in \(folder.lastPathComponent)."
-                        + (outcome.problems.map { " " + $0 } ?? "")
+                    if saved > 0 { self.show(ExportResult(text: "Exported \(saved) of \(counted(chosen.count, "picture"))", files: [folder])) }
+                    self.error = Problem(title: "Couldn’t finish exporting your picks",
+                                         message: reason + (reason.hasSuffix(".") ? "" : ".") + (outcome.problem(of: chosen.count).map { " " + $0.message } ?? ""))
                 }
             }
         }
     }
+    private func show(_ export: ExportResult) { result = export; announce(export.text) }
     func cancelTrialExport() { trialExportJob.cancel() }
     func export() {
+        guard let trial = editedTrial else { return }
         let p = NSSavePanel(); p.allowedContentTypes = [.png]
-        p.nameFieldStringValue = "Meld \(activeTitle ?? "image").png"
-        p.message = "Export this preview as a PNG with its recipe"
+        p.nameFieldStringValue = "Meld \(trial.title).png"
+        p.message = "Export this picture with its recipe"
         let picker = ExportSize.picker(selected: exportSize)
         p.accessoryView = picker.view
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             p.beginSheetModal(for: window) { [weak self] response in
-                if let self, response == .OK, let url = p.url { self.export(to: url, size: self.rememberExportSize(picker.popup)) }
+                if let self, response == .OK, let url = p.url { self.export(trial, to: url, size: self.rememberExportSize(picker.popup)) }
             }
-        } else if p.runModal() == .OK, let url = p.url { export(to: url, size: rememberExportSize(picker.popup)) }
+        } else if p.runModal() == .OK, let url = p.url { export(trial, to: url, size: rememberExportSize(picker.popup)) }
     }
+    /// Exports the open preview as it is now.
     func export(to url: URL, size: ExportSize = .standard) {
-        guard !exporting, var trial = activeTrial else { return }
-        trial.art = art
+        if let trial = editedTrial { export(trial, to: url, size: size) }
+    }
+    func export(_ trial: Trial, to url: URL, size: ExportSize = .standard) {
+        guard !exporting else {
+            error = Problem(title: "This picture wasn’t exported", message: "Meld was still exporting another one. Export it again when that is done.")
+            return
+        }
         // The save panel asked about this PNG only if it was already there.
-        let snapshot = trial, replacing = FileManager.default.fileExists(atPath: url.path), render = renderExport
-        exporting = true
+        let replacing = FileManager.default.fileExists(atPath: url.path), render = renderExport
+        beginWork(); exporting = true
         exportQueue.async { [weak self] in
             guard let self else { return }
             do {
-                let written = try autoreleasepool { try TrialExporter.write(snapshot, to: url, size: size, replacing: replacing, render: render, cancelled: { false })! }
+                let written = try autoreleasepool { try TrialExporter.write(trial, to: url, size: size, replacing: replacing, render: render, cancelled: { false })! }
                 DispatchQueue.main.async {
                     self.exporting = false
                     let renamed = written.unavailable == nil && written.url.lastPathComponent != url.lastPathComponent
-                    self.status = "Exported \(written.url.lastPathComponent)"
+                    self.show(ExportResult(text: "Exported \(written.url.lastPathComponent)"
                         + (renamed ? ", because \(RecipeCard.url(beside: url).lastPathComponent) already exists" : "")
                         + (written.enlarged ? " at \(size.rawValue) px · enlarged beyond the photos’ own pixels" : "")
-                        + (written.card.canReopen ? "" : " · its recipe can’t be reopened because the photos changed")
+                        + (written.card.canReopen ? "" : " · its recipe can’t be reopened because the photos changed"), files: [written.url]))
                     if let name = written.unavailable {
-                        self.error = "This picture was saved at 2400 px as \(written.url.lastPathComponent), because a photo changed or can’t be read: \(name)."
+                        self.error = Problem(title: "This picture was exported at 2400 px, not \(size.rawValue) px",
+                                             message: "A photo changed or can’t be read: \(name). The picture is named \(written.url.lastPathComponent).")
                     }
                 }
-            } catch { DispatchQueue.main.async { self.exporting = false; self.error = "Couldn’t export: \(error.localizedDescription)" } }
+            } catch { DispatchQueue.main.async { self.exporting = false; self.error = Problem(title: "Couldn’t export this picture", message: error.localizedDescription) } }
         }
     }
 
@@ -1235,7 +1251,7 @@ struct Artwork: Equatable {
                 switch result {
                 case .success(let images): self.adopt(images); next()
                 case .failure(let problem as PhotoReader.Problem): self.report(problem, verb, trial.title)
-                case .failure(let error): self.error = "Couldn’t \(verb) \(trial.title): \(error.localizedDescription)"
+                case .failure(let error): self.error = Problem(title: "Couldn’t \(verb) \(trial.title)", message: error.localizedDescription)
                 }
             }
         }
@@ -1250,7 +1266,7 @@ struct Artwork: Equatable {
         for trial in filled where staleThumbnails.contains(trial.id) && trial.waiting.isEmpty { renderThumbnail(trial.id, trial.art) }
     }
     private func report(_ problem: PhotoReader.Problem, _ verb: String, _ title: String) {
-        error = "Couldn’t \(verb) \(title). \(problem.text) The picture stays here and works again once the original photo is back.\(problem.hint)"
+        error = Problem(title: "Couldn’t \(verb) \(title)", message: "\(problem.text) The preview stays here and works again once the photo is back.\(problem.hint)", choosesFolder: problem.missing)
         checkPhotos([problem])
     }
     /// Marks the previews whose photographs are missing or changed. It runs only after one was
@@ -1272,7 +1288,7 @@ struct Artwork: Equatable {
         guard let session else { return }
         let (contents, note) = session.load()
         if let contents { show(contents) }
-        error = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+        show(note, of: session); sessionUnheard = true
         watchSession()
         // Pictures that could not be read are gone from the next file, so write it once.
         if contents != nil && note != nil { sessionChanged() }
@@ -1283,11 +1299,20 @@ struct Artwork: Equatable {
                 if let self, !self.photoProblems.isEmpty { self.checkPhotos() }
             })]
     }
+    private func show(_ note: String?, of session: SessionStore) {
+        sessionNote = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+    }
+    private func announceSession() { for text in [sessionProblem, sessionNote].compactMap({ $0 }) { announce(text) } }
+    /// Announces what went wrong at launch, once there is a window that VoiceOver can read it from.
+    func windowOpened() {
+        guard sessionUnheard else { return }
+        sessionUnheard = false; announceSession()
+    }
     private func show(_ contents: SessionStore.Contents) {
         trials = contents.trials; favouriteTrials = contents.picks; groups = contents.groups; staleThumbnails = contents.stale
         nextTrialNumber = contents.nextNumber; nextGroupID = contents.nextGroup; setCount = contents.sets
         batchAspect = contents.aspect; trialsFolder = contents.folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        gridSelection = contents.selection; stage = trials.isEmpty ? .material : .previews
+        gridSelection = contents.selection ?? visibleTrials.first?.id; stage = trials.isEmpty ? .material : .previews
         trialMessage = "Last session restored"
     }
     /// Asks Observation for the next change to anything that is saved, so no edit can be forgotten here.
@@ -1311,7 +1336,10 @@ struct Artwork: Equatable {
             guard let self else { return }
             // Kept for the next change or for quitting to try again.
             if problem != nil { self.sessionDirty = true }
-            self.sessionProblem = problem ?? session.unavailable; self.hasPreviousSession = session.hasPrevious
+            let shown = problem ?? session.unavailable
+            if let shown, self.sessionProblem == nil { self.announce(shown) }
+            if self.sessionProblem != shown { self.sessionProblem = shown }
+            self.hasPreviousSession = session.hasPrevious
         }
     }
     /// Saves any unsaved change and waits for it, for quitting.
@@ -1325,7 +1353,8 @@ struct Artwork: Equatable {
     /// `bringBackSession` can undo this.
     func startFresh() {
         guard canStartFresh, let session else { return }
-        guard closeSession(), session.putAway() else { stage = .previews; error = "Couldn’t put this session away, so nothing was cleared."; return }
+        guard closeSession(), session.putAway() else { stage = .previews; error = Problem(title: "Couldn’t start fresh", message: "This session couldn’t be put away, so nothing was cleared."); return }
+        beginWork(); sessionNote = nil
         replaceSession(with: SessionStore.Contents(aspect: batchAspect))
         trialMessage = ""; hasPreviousSession = true
     }
@@ -1334,12 +1363,13 @@ struct Artwork: Equatable {
         guard canBringBack, let session else { return }
         guard closeSession(), session.bringBack() else {
             stage = trials.isEmpty ? .material : .previews; hasPreviousSession = session.hasPrevious
-            error = "Couldn’t bring back the previous session, so nothing was changed."; return
+            error = Problem(title: "Couldn’t bring back the previous session", message: "Nothing was changed."); return
         }
+        beginWork()
         let (contents, note) = session.load()
         replaceSession(with: contents ?? SessionStore.Contents(aspect: batchAspect))
-        trialMessage = "Previous session restored"
-        error = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+        if note == nil { finish("Previous session restored") }
+        show(note, of: session); announceSession()
     }
     /// Leaves the open preview and saves everything. Returns whether that worked.
     private func closeSession() -> Bool {

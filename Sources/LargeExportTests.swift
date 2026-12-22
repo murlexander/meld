@@ -59,7 +59,7 @@ enum LargeExportTests {
         let photos = try files(folder), originals = try photos.mapValues { try Data(contentsOf: $0) }
         let studio = Studio(restoreSource: false, starter: false)
         var seeds = RecipeRandom(seed: 11); studio.nextSeed = { seeds.next() }
-        studio.setSourceFolder(folder, scan: false)
+        studio.setSourceFolder(folder)
         studio.makeTrials(); wait { !studio.makingTrials }
 
         // The large export looks like the preview, and Blocks look like their 2400-pixel export.
@@ -110,7 +110,8 @@ enum LargeExportTests {
         let written = try export(picks, "large")
         check(studio.error == nil && written.count == 7 && picks.allSatisfy { image(written["\($0.title).png"]!).width == 4800 }, "picks export at 4800 pixels under their own names")
         let details = try picks.map { try RecipeCard(contentsOf: written["\($0.title).recipe.json"]!).output.detail! }
-        check(studio.status.contains("at 4800 px") && studio.status.contains("enlarged beyond the photos’ own pixels") == details.contains { $0 < 1 },
+        let said = studio.result?.text ?? ""
+        check(said.contains("at 4800 px") && said.contains("enlarged beyond the photos’ own pixels") == details.contains { $0 < 1 },
               "the export status says how many pictures are enlarged beyond their photos' pixels")
         func uses(_ name: String) -> (Trial) -> Bool { { $0.art.layers.contains { $0.opacity > 0 && $0.sourcePath?.hasSuffix(name) == true } } }
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: photos["lines-0.png"]!.path)
@@ -126,9 +127,9 @@ enum LargeExportTests {
             let expected = Renderer.renderAlone(trial.art, longEdge: 2400)!, w = expected.width, h = expected.height
             return max(w, h) == 2400 && image(url).width == w && rgba(image(url), w, h) == rgba(expected, w, h)
         }, "a pick whose photograph changed or is missing is saved at 2400 pixels from memory, with the size in its name")
-        check(studio.error?.contains("2 of 3 picks were saved at 2400 px") == true && studio.error?.contains("lines-") == true,
+        check(studio.error?.description.contains("2 of 3 picks were saved at 2400 px") == true && studio.error?.description.contains("lines-") == true,
               "one message names the photographs that kept picks at 2400 pixels")
-        check(studio.status.hasPrefix("Exported 3 previews, 1 at 4800 px in ") && image(mixed["\(intact.title).png"]!).width == 4800, "the status counts only the pictures saved at 4800 pixels")
+        check(studio.result?.text.hasPrefix("Exported 3 pictures, 1 at 4800 px") == true && image(mixed["\(intact.title).png"]!).width == 4800, "the status counts only the pictures saved at 4800 pixels")
         // A disk that fills up: the large picture no longer fits, so writing it stops the export.
         do {
             let sizes = try mixed.values.map { try Data(contentsOf: $0).count }.sorted()
@@ -140,8 +141,8 @@ enum LargeExportTests {
             limit.rlim_cur = unlimited; setrlimit(RLIMIT_FSIZE, &limit)
             let left = try full.get()
             check(left.count == broken.count * 2 && !left.keys.contains("\(intact.title).png"), "a picture that no longer fits on the disk leaves no partial file \(left.keys.sorted())")
-            check(studio.error?.hasPrefix("Couldn’t finish exporting picks") == true && studio.error?.contains("\(broken.count) PNGs were saved in") == true
-                  && studio.error?.contains("were saved at 2400 px because") == true, "a failed export still says which picks were saved at 2400 pixels")
+            check(studio.error?.description.hasPrefix("Couldn’t finish exporting your picks") == true && studio.result?.text == "Exported \(broken.count) of 3 pictures"
+                  && studio.error?.description.contains("were saved at 2400 px because") == true, "a failed export still says which picks were saved at 2400 pixels")
         }
         studio.error = nil
         studio.openTrial(broken[0].id)
@@ -149,14 +150,14 @@ enum LargeExportTests {
         check(studio.error != nil && FileManager.default.fileExists(atPath: root.appendingPathComponent("Single (2400 px).png").path)
               && !FileManager.default.fileExists(atPath: root.appendingPathComponent("Single.png").path), "a single export falls back in the same way")
         studio.export(to: root.appendingPathComponent("Single.png"), size: .large); wait { !studio.exporting }
-        check(studio.error?.contains("Single (2400 px) 2.png") == true && FileManager.default.fileExists(atPath: root.appendingPathComponent("Single (2400 px) 2.recipe.json").path),
+        check(studio.error?.description.contains("Single (2400 px) 2.png") == true && FileManager.default.fileExists(atPath: root.appendingPathComponent("Single (2400 px) 2.recipe.json").path),
               "a repeated fallback takes the next free name")
         studio.error = nil; studio.showTrials()
         for (name, url) in photos { try originals[name]!.write(to: url) }
 
         // Memory stays level over several large exports, and stopping leaves only finished files.
         let fresh = Studio(restoreSource: false, starter: false)
-        fresh.nextSeed = { seeds.next() }; fresh.setSourceFolder(folder, scan: false)
+        fresh.nextSeed = { seeds.next() }; fresh.setSourceFolder(folder)
         fresh.makeTrials(); wait { !fresh.makingTrials }
         var footprints: [Double] = []
         let run = root.appendingPathComponent("level", isDirectory: true)

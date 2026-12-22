@@ -2,7 +2,7 @@ import Foundation
 
 /// Reads the photographs of restored pictures again. A saved session keeps no photographs, so a
 /// restored layer waits for its own until the picture is opened, varied, copied or exported. A
-/// photograph is found by its path, or by name inside the source folder, and must have the size
+/// photograph is found by its path, or by name inside the chosen folder, and must have the size
 /// and date it was first read with.
 final class PhotoReader {
     struct Problem: LocalizedError {

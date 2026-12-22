@@ -33,12 +33,13 @@ enum UIBenchmark {
         var seeds = RecipeRandom(seed: 1)
         studio.nextSeed = { seeds.next() }
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.ui-benchmark"))
-        studio.setSourceFolder(URL(fileURLWithPath: args[i + 1], isDirectory: true), scan: false)
+        studio.setSourceFolder(URL(fileURLWithPath: args[i + 1], isDirectory: true))
         let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.toolbarStyle = .unified
+        window.titleVisibility = .hidden // As the app's own window style does.
         let host = NSHostingView(rootView: StudioView(studio: studio))
-        host.sceneBridgingOptions = [.toolbars, .title]
+        host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = [.minSize]
         window.contentView = host
         window.setFrame(CGRect(x: -30000, y: -30000, width: 1280, height: 820), display: false)
         window.orderBack(nil)
@@ -76,7 +77,7 @@ enum UIBenchmark {
             measure("launch with \(name)", settle: 0.2) { _ in
                 restored = Studio(restoreSource: false, starter: false, session: SessionStore(home.appendingPathComponent(name)))
                 let host = NSHostingView(rootView: StudioView(studio: restored!))
-                host.sceneBridgingOptions = [.toolbars, .title]
+                host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = [.minSize]
                 window.contentView = host; window.displayIfNeeded()
                 print(String(format: "  first layout after %.0f ms", Date().timeIntervalSince(start) * 1000))
             }

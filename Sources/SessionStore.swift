@@ -36,7 +36,12 @@ final class SessionStore {
     }
     /// What deciding about thumbnails and Start Fresh needs, whatever the format.
     private struct Names: Decodable {
-        struct Item: Decodable { var thumbnail: String?, picked: Bool? }
+        struct Item: Decodable {
+            var thumbnail: String?, picked: Bool?, art: Presence?
+            var isWork: Bool { picked != false || art != nil }
+        }
+        /// Says that a value is there, whatever it holds.
+        struct Presence: Decodable { init(from decoder: Decoder) {} }
         var pictures: [Item]
         init?(_ file: URL) {
             guard let data = try? Data(contentsOf: file), let names = try? JSONDecoder().decode(Names.self, from: data) else { return nil }
@@ -53,8 +58,9 @@ final class SessionStore {
         func encode(to encoder: Encoder) throws { try value?.encode(to: encoder) }
     }
     static let currentFormat = 1
-    /// Every pick is saved, and this many of the newest other previews, which bounds the size on disk.
-    static let unpickedLimit = 200
+    /// Every pick and every adjusted preview is saved, and this many of the newest others, which
+    /// bounds the size on disk.
+    static let otherLimit = 200
     /// The user's own session. Tests, benchmarks and snapshots must use a folder of their own.
     static var standard: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -94,7 +100,8 @@ final class SessionStore {
         lock = new
         if flock(lock, LOCK_EX | LOCK_NB) != 0 { unavailable = "Another copy of Meld is open, so this one isn’t saved." }
     }
-    deinit { release() }
+    // The last reference may be a save that just ended on `queue`, which can't wait for itself.
+    deinit { if lock >= 0 { close(lock) } }
     /// Lets another copy take over.
     func release() { queue.sync { if lock >= 0 { close(lock); lock = -1 } } }
 
@@ -125,9 +132,10 @@ final class SessionStore {
             try takeLock()
             if unavailable != nil { return }
         }
-        let extra = contents.trials.filter { !contents.picks.contains($0.id) }.map(\.number).sorted(by: >)
-        let oldest = extra.count > Self.unpickedLimit ? extra[Self.unpickedLimit - 1] : 0
-        let kept = contents.trials.filter { contents.picks.contains($0.id) || $0.number >= oldest }
+        let work = Set(contents.trials.filter { contents.picks.contains($0.id) || $0.adjusted }.map(\.id))
+        let extra = contents.trials.filter { !work.contains($0.id) }.map(\.number).sorted(by: >)
+        let oldest = extra.count > Self.otherLimit ? extra[Self.otherLimit - 1] : 0
+        let kept = contents.trials.filter { work.contains($0.id) || $0.number >= oldest }
         let before = Set(saved.values.map(\.name))
         var names: [UUID: Saved] = [:], failure: Error?
         for trial in kept {
@@ -268,7 +276,7 @@ final class SessionStore {
             let thumbnail = picture.value?.thumbnail.flatMap(image)
             guard let picture = picture.value, let trial = trial(picture, photos: photos, thumbnail: thumbnail), numbers.contains(picture.number), numbers.contains(picture.group) else { contents.lost += 1; continue }
             if !contents.groups.contains(where: { $0.id == picture.group }) {
-                contents.groups.append(TrialGroup(id: picture.group, title: "Restored previews")); contents.repaired = true
+                contents.groups.append(TrialGroup(id: picture.group, title: "Restored Previews")); contents.repaired = true
             }
             contents.trials.append(trial)
             if picture.picked { contents.picks.insert(trial.id) }
@@ -322,14 +330,14 @@ final class SessionStore {
 
     /// Whether a session was put away by Start Fresh.
     var hasPrevious: Bool { unavailable == nil && FileManager.default.fileExists(atPath: previous.path) }
-    /// Puts the saved session away as the previous one. An earlier previous session with picks is
-    /// set aside first, with its thumbnails.
+    /// Puts the saved session away as the previous one. An earlier previous session with picks
+    /// or adjusted previews is set aside first, with its thumbnails.
     func putAway() -> Bool {
         queue.sync {
             guard lock >= 0, unavailable == nil else { return false }
             if FileManager.default.fileExists(atPath: previous.path) {
                 let names = Names(previous)
-                do { if names?.pictures.contains(where: { $0.picked != false }) ?? true { _ = try setAside { try copyPrevious(names, to: $0) } } } catch { return false }
+                do { if names?.pictures.contains(where: \.isWork) ?? true { _ = try setAside { try copyPrevious(names, to: $0) } } } catch { return false }
             }
             guard rename(file.path, previous.path) == 0 else { return false }
             step("put away")

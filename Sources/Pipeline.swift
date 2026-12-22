@@ -71,13 +71,14 @@ final class MaterialGatherer {
     }
 
     /// Candidates that were decoded and turned out unusable.
-    var skipped: Int {
+    var unreadable: [URL] {
         condition.lock(); defer { condition.unlock() }
-        return outcomes.reduce(0) { count, outcome in
-            if case .unreadable = outcome { return count + 1 }
-            return count
+        return zip(candidates, outcomes).compactMap { url, outcome in
+            if case .unreadable = outcome { return url }
+            return nil
         }
     }
+    var skipped: Int { unreadable.count }
 }
 
 enum Concurrent {
@@ -219,9 +220,10 @@ enum TrialExporter {
         var failure: Error?
 
         /// What the user should know about picks that were not saved as asked, or nil.
-        var problems: String? {
+        func problem(of total: Int) -> Problem? {
             func names(_ all: [String]) -> String { all.prefix(3).joined(separator: ", ") + (all.count > 3 ? " and \(all.count - 3) more" : "") }
             var parts: [String] = []
+            let left = skipped.count + missing.count
             if !unavailable.isEmpty {
                 parts.append("\(unavailable.count) of \(counted(exported.count, "pick")) \(unavailable.count == 1 ? "was" : "were") saved at 2400 px because the photos changed or can’t be read: \(names(Set(unavailable).sorted())).")
             }
@@ -230,7 +232,9 @@ enum TrialExporter {
                 let one = missing.count == 1
                 parts.append("\(counted(missing.count, "pick")) \(one ? "was" : "were") not exported: \(names(missing.map { $0.title })). \(first.problem.text) \(one ? "It stays" : "They stay") in Meld.\(first.problem.hint)")
             }
-            return parts.isEmpty ? nil : parts.joined(separator: " ")
+            guard !parts.isEmpty else { return nil }
+            return Problem(title: left > 0 ? "\(left) of \(counted(total, "pick")) \(left == 1 ? "wasn’t" : "weren’t") exported" : "Some pictures are smaller than you chose",
+                           message: parts.joined(separator: " "), choosesFolder: missing.first?.problem.missing == true)
         }
     }
     struct RenderFailure: LocalizedError { var errorDescription: String? { "The picture couldn’t be rendered." } }

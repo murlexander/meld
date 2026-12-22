@@ -50,7 +50,7 @@ enum SessionTests {
 
         // A session with two sets, a variation row, edited picks and an open, edited preview.
         let studio = first.studio
-        studio.batchAspect = "Portrait"; studio.setSourceFolder(photos, scan: false)
+        studio.batchAspect = "Portrait"; studio.setSourceFolder(photos)
         studio.makeTrials(count: 12); wait { !studio.makingTrials }
         wait { fm.fileExists(atPath: saved.path) }
         check(true, "a session is saved on its own soon after a change")
@@ -121,8 +121,9 @@ enum SessionTests {
         back.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.session-test")); back.pasteboard.clearContents()
         back.copyImage(of: back.trials.first { !$0.waiting.isEmpty }!.id); wait { back.pasteboard.data(forType: .png) != nil }
         check(true, "a restored preview can be copied")
-        back.setSourceFolder(photos, scan: false); back.makeTrials(count: 6); wait { !back.makingTrials }
-        check(back.trials.count == 11 && back.favouriteTrials.count == 5, "a new set keeps restored picks")
+        back.setSourceFolder(photos); back.makeTrials(count: 6); wait { !back.makingTrials }
+        check(back.trials.count == 12 && back.favouriteTrials.count == 5 && back.trials.filter { !back.favouriteTrials.contains($0.id) && $0.adjusted }.count == 1,
+              "a new set keeps restored picks and the restored preview that was adjusted")
         back.saveNow(); second.store.release()
 
         try missing(root: root, home: home, photos: photos, away: away, check: check, wait: wait, open: { open() }, export: export)
@@ -143,12 +144,12 @@ enum SessionTests {
         let count = studio.trials.count, picks = studio.favouriteTrials.count, pick = studio.trials.first { studio.favouriteTrials.contains($0.id) }!
         check(studio.error == nil && count > 0 && studio.photoProblems.isEmpty, "a session returns without its photographs and without a message")
         attempt(studio, pick.id)
-        check(studio.stage == .previews && studio.error?.contains("can’t be found") == true && studio.error?.contains(pick.title) == true, "opening a preview whose photo is missing says so and stays in the grid")
-        check(studio.error?.contains("choose their new folder") == true, "the message says what to do when the photos were moved")
+        check(studio.stage == .previews && studio.error?.description.contains("can’t be found") == true && studio.error?.description.contains(pick.title) == true, "opening a preview whose photo is missing says so and stays in the grid")
+        check(studio.error?.description.contains("choose their new folder") == true, "the message says what to do when the photos were moved")
         wait { studio.trials.allSatisfy { studio.problem(with: $0) != nil } }
         check(studio.trials.count == count && studio.favouriteTrials.count == picks, "previews with missing photos stay, each with its reason")
         studio.error = nil
-        check(try export(studio, "export-missing").isEmpty && studio.error?.contains("not exported") == true && studio.error?.contains(pick.title) == true
+        check(try export(studio, "export-missing").isEmpty && studio.error?.title == "\(studio.favouriteTrials.count) of \(counted(studio.favouriteTrials.count, "pick")) weren’t exported" && studio.result == nil && studio.error?.choosesFolder == true && studio.error?.description.contains(pick.title) == true
               && (try fm.contentsOfDirectory(atPath: root.appendingPathComponent("export-missing").path)).isEmpty, "an export names the picks it can't make and leaves no empty folder")
         studio.error = nil; studio.makeVariations(of: pick.id); wait { studio.error != nil }
         check(!studio.makingTrials && studio.trials.count == count, "variations of a preview with a missing photo are refused")
@@ -186,7 +187,7 @@ enum SessionTests {
         try fm.copyItem(at: root.appendingPathComponent("photos").appendingPathComponent(try fm.contentsOfDirectory(atPath: photos.path).first { $0 != victim.lastPathComponent }!), to: victim)
         let uses = studio.trials.first { $0.number == again.number }!, other = studio.trials.first { !$0.waiting.contains { $0.path == victim.path } }
         attempt(studio, uses.id)
-        check(studio.stage == .previews && studio.error?.contains("\(victim.lastPathComponent) has changed") == true, "a changed photo is named and its preview is not opened")
+        check(studio.stage == .previews && studio.error?.description.contains("\(victim.lastPathComponent) has changed") == true, "a changed photo is named and its preview is not opened")
         if let other { attempt(studio, other.id); check(studio.stage == .refine, "previews without the changed photo still open"); studio.showTrials() }
         try fm.removeItem(at: victim); try fm.moveItem(at: spare, to: victim)
         attempt(studio, uses.id)
@@ -203,7 +204,7 @@ enum SessionTests {
         try fm.moveItem(at: photos, to: away)
         session = open(); studio = session.studio
         attempt(studio, studio.trials[0].id); wait { !studio.photoProblems.isEmpty }
-        studio.setSourceFolder(away, scan: false); wait { studio.photoProblems.isEmpty }
+        studio.setSourceFolder(away); wait { studio.photoProblems.isEmpty }
         studio.showTrials()
         attempt(studio, studio.trials[0].id)
         check(studio.stage == .refine && studio.error == nil, "moved photos are found by name in the source folder")
@@ -231,7 +232,7 @@ enum SessionTests {
         var footprints: [Double] = []
         let outcome = TrialExporter.write(picks, into: output, photos: PhotoReader(folder: nil, known: [:]), cancelled: { false }) { _ in footprints.append(Benchmark.footprint().now) }
         print("  footprint after every tenth of 60 restored picks: " + stride(from: 9, to: footprints.count, by: 10).map { String(format: "%.0f", footprints[$0]) }.joined(separator: ", ") + " MB")
-        check(outcome.exported.count == 60 && outcome.problems == nil && outcome.exported.allSatisfy { !$0.waiting.isEmpty }, "exported picks don't keep their photographs")
+        check(outcome.exported.count == 60 && outcome.problem(of: 60) == nil && outcome.exported.allSatisfy { !$0.waiting.isEmpty }, "exported picks don't keep their photographs")
         // The reader itself keeps 24.
         check(footprints[50...].min()! - footprints[25...34].min()! < 200, "exporting many restored picks doesn't accumulate memory")
         try fm.removeItem(at: folder); try fm.removeItem(at: output)
@@ -246,7 +247,7 @@ enum SessionTests {
         func named() throws -> [String] { try pictures().compactMap { $0["thumbnail"] as? String } }
         func used() -> Int { (fm.enumerator(atPath: session.path)?.compactMap { try? fm.attributesOfItem(atPath: session.appendingPathComponent($0 as! String).path)[.size] as? Int } ?? []).reduce(0, +) }
         var (studio, store) = open(folder)
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
+        studio.setSourceFolder(photos); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
         // Room for four more thumbnails and the new session.json. A write that doesn't fit leaves half a file, as a full disk does.
         let limit = used() + 4 * (names().map { (try? fm.attributesOfItem(atPath: thumbnails.appendingPathComponent($0).path)[.size] as? Int) ?? 0 }.max() ?? 0) + 120_000
         var written = 0
@@ -275,7 +276,7 @@ enum SessionTests {
             if url.pathExtension == "new", !names().isSubset(of: old) { try data.prefix(100).write(to: url); throw CocoaError(.fileWriteOutOfSpace) }
             try data.write(to: url)
         }
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
+        studio.setSourceFolder(photos); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
         wait { studio.sessionProblem != nil }
         let saved = SessionStore(root.appendingPathComponent("full-copy")); saved.release()
         try fm.removeItem(at: root.appendingPathComponent("full-copy/Session")); try fm.copyItem(at: session, to: root.appendingPathComponent("full-copy/Session"))
@@ -323,27 +324,27 @@ enum SessionTests {
             change(&json); return try JSONSerialization.data(withJSONObject: json)
         }
         let whole = try launch(nil), count = whole.studio.trials.count
-        check(whole.studio.error == nil && whole.aside.isEmpty && count > 5, "an intact session is not set aside")
+        check(whole.studio.sessionNote == nil && whole.aside.isEmpty && count > 5, "an intact session is not set aside")
         let newer = try edited { $0["format"] = 2 }
         for (data, reason, name) in [(Data("{ not a session".utf8), "can’t be read", "a damaged"), (good.prefix(good.count / 2), "can’t be read", "a half-written"),
                                      (Data(), "can’t be read", "an empty"), (newer, "newer Meld", "a newer")] {
             let result = try launch(data)
-            check(try result.studio.trials.isEmpty && result.studio.stage == .material && result.studio.error?.contains(reason) == true && result.aside.count == 1
+            check(try result.studio.trials.isEmpty && result.studio.stage == .material && result.studio.sessionNote?.contains(reason) == true && result.aside.count == 1
                   && Data(contentsOf: result.aside[0].appendingPathComponent("session.json")) == data
                   && fm.contentsOfDirectory(atPath: result.aside[0].appendingPathComponent("Thumbnails").path).count >= count,
                   "\(name) session is set aside whole and Meld starts empty")
             result.store.release()
             let next = open(result.folder)
-            check(next.studio.error == nil, "\(name) session is reported once"); next.store.release()
+            check(next.studio.sessionNote == nil, "\(name) session is reported once"); next.store.release()
         }
         func picture(_ json: inout [String: Any], _ index: Int, _ change: (inout [String: Any]) -> Void) {
             var pictures = json["pictures"] as! [[String: Any]]; change(&pictures[index]); json["pictures"] = pictures
         }
         let one = try launch(try edited { json in picture(&json, 1) { p in var art = p["original"] as! [String: Any], warp = art["warp"] as! [String: Any]; warp["wave"] = 1e9; art["warp"] = warp; p["original"] = art } })
-        check(one.studio.trials.count == count - 1 && one.studio.error?.hasPrefix("1 picture of your last session") == true && one.aside.count == 1, "one damaged picture doesn't take the others with it")
+        check(one.studio.trials.count == count - 1 && one.studio.sessionNote?.hasPrefix("1 picture of your last session") == true && one.aside.count == 1, "one damaged picture doesn't take the others with it")
         one.studio.saveNow(); one.store.release()
         let next = open(one.folder)
-        check(next.studio.error == nil && next.studio.trials.count == count - 1, "the rest of a damaged session is saved again"); next.store.release()
+        check(next.studio.sessionNote == nil && next.studio.trials.count == count - 1, "the rest of a damaged session is saved again"); next.store.release()
         let unreadable = try launch(try edited { json in picture(&json, 1) { $0["number"] = "two" } })
         check(unreadable.studio.trials.count == count - 1 && unreadable.aside.count == 1, "one picture that can't be decoded doesn't take the others with it"); unreadable.store.release()
         for key in ["groups", "photos"] {
@@ -354,12 +355,12 @@ enum SessionTests {
             let numbers = studio.trials.map(\.number), rows = Set(studio.groups.map(\.id))
             let broken = studio.trials.filter { $0.waiting.contains { $0.bytes == 0 } }
             check(numbers == whole.studio.trials.map(\.number) && studio.favouriteTrials.count == whole.studio.favouriteTrials.count && studio.trials.allSatisfy { rows.contains($0.group) }
-                  && studio.orderedTrials.count == count && studio.error?.hasPrefix("Part of your last session") == true && result.aside.count == 1, "one damaged entry in \(key) loses no picture and no pick")
-            check(key == "groups" ? broken.isEmpty && studio.groups.contains { $0.title == "Restored previews" }
+                  && studio.orderedTrials.count == count && studio.sessionNote?.hasPrefix("Part of your last session") == true && result.aside.count == 1, "one damaged entry in \(key) loses no picture and no pick")
+            check(key == "groups" ? broken.isEmpty && studio.groups.contains { $0.title == "Restored Previews" }
                   : !broken.isEmpty && broken.count < count && broken.allSatisfy { $0.thumbnail.width > 100 }, "only what depends on the damaged entry in \(key) changes")
             studio.saveNow(); result.store.release()
             let next = open(result.folder)
-            check(next.studio.error == nil && next.studio.trials.map(\.number) == numbers, "a session with a repaired entry in \(key) is saved whole"); next.store.release()
+            check(next.studio.sessionNote == nil && next.studio.trials.map(\.number) == numbers, "a session with a repaired entry in \(key) is saved whole"); next.store.release()
         }
         let numbers = try launch(try edited { $0["nextNumber"] = Int.max; $0["nextGroup"] = -5; $0["sets"] = Int.min; $0["aspect"] = "Round" })
         check(numbers.studio.trials.count == count && numbers.studio.batchAspect == "Square", "impossible counters are replaced")
@@ -407,7 +408,7 @@ enum SessionTests {
         // Another copy of Meld.
         let kept = try Data(contentsOf: file), other = open(nil)
         check(other.studio.trials.isEmpty && other.studio.sessionProblem?.contains("Another copy") == true && !other.studio.canStartFresh, "a second copy starts empty and says that it isn't saved")
-        other.studio.setSourceFolder(photos, scan: false); other.studio.makeTrials(count: 6); wait { !other.studio.makingTrials }
+        other.studio.setSourceFolder(photos); other.studio.makeTrials(count: 6); wait { !other.studio.makingTrials }
         other.studio.saveNow()
         check(try Data(contentsOf: file) == kept, "a second copy never writes the session")
 
@@ -419,7 +420,7 @@ enum SessionTests {
         studio.startFresh(); store.release()
         (studio, store) = open(nil)
         check(studio.stage == .material && studio.error == nil && studio.canBringBack, "after Start Fresh the next launch is empty and can still bring the session back")
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }
+        studio.setSourceFolder(photos); studio.makeTrials(count: 6); wait { !studio.makingTrials }
         studio.saveNow()
         check(try studio.trials.map(\.number) == Array(1...6) && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6 + numbers.count, "a fresh session starts at 1 and keeps the previous thumbnails")
         // The two sessions trade places, with an edit that wasn't saved yet.
@@ -442,11 +443,22 @@ enum SessionTests {
         try fm.createDirectory(at: old, withIntermediateDirectories: true); try fm.copyItem(at: past[0], to: old.appendingPathComponent("Session"))
         let returned = SessionStore(old), (contents, note) = returned.load(); returned.release()
         check(note == nil && Set(contents!.trials.map(\.number)) == Set(numbers) && contents!.picks.count == picks && contents!.stale.isEmpty, "a session that was set aside is complete, and opens in place of the Session folder")
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 5); wait { !studio.makingTrials }
+        studio.setSourceFolder(photos); studio.makeTrials(count: 5); wait { !studio.makingTrials }
         studio.bringBackSession(); studio.startFresh() // The previous session has no picks now.
-        check(try aside().count == 1, "a previous session without picks is not set aside")
+        check(try aside().count == 1, "a previous session without picks or adjusted previews is not set aside")
         studio.bringBackSession(); studio.toggleFavourite(studio.trials[0].id); studio.saveNow()
         check(try studio.trials.count == 6 && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6, "unused thumbnails are removed")
+        // Start Fresh twice, with an adjusted preview that isn't picked.
+        let elsewhere = root.appendingPathComponent("adjusted only"), store2 = SessionStore(elsewhere), adjusted = Studio(restoreSource: false, starter: false, session: store2)
+        for round in 1...2 {
+            adjusted.setSourceFolder(photos); adjusted.makeTrials(count: 6); wait { !adjusted.makingTrials }
+            if round == 1 { adjusted.openTrial(adjusted.trials[0].id); adjusted.change("contrast") { $0.warp.contrast = 1.4 } }
+            adjusted.startFresh()
+        }
+        store2.release()
+        let safe = try fm.contentsOfDirectory(at: elsewhere, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("Set aside") }
+        let saved = try safe.first.map { try String(contentsOf: $0.appendingPathComponent("session.json"), encoding: .utf8) }
+        check(safe.count == 1 && saved?.contains("\"contrast\":1.4") == true, "Start Fresh sets an earlier previous session with an adjusted preview aside, though nothing was picked")
 
         // The size on disk is bounded by the picks and 200 other previews.
         let base = studio.trials[0]
@@ -560,7 +572,7 @@ enum SessionChild {
         func wait(_ condition: () -> Bool) { while !condition() { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) } }
         func session(_ photos: String) -> (Studio, SessionStore) {
             let store = SessionStore(URL(fileURLWithPath: arguments[1])), studio = Studio(restoreSource: false, starter: false, session: store)
-            studio.setSourceFolder(URL(fileURLWithPath: photos), scan: false)
+            studio.setSourceFolder(URL(fileURLWithPath: photos))
             return (studio, store)
         }
         func describe(_ studio: Studio) -> String { "\(studio.trials.count) previews, \(studio.favouriteTrials.count) picks" }

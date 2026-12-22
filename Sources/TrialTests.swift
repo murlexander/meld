@@ -29,7 +29,7 @@ enum TrialTests {
         let originals = try urls.map { ($0, try Data(contentsOf: $0)) }
         let studio = Studio(restoreSource: false)
         studio.batchAspect = "Portrait"
-        studio.setSourceFolder(folder, scan: false)
+        studio.setSourceFolder(folder)
         let art = studio.art, selection = studio.selected, revision = studio.revision
         studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.error == nil && studio.trials.count == 36, "a folder creates 36 reviewable previews despite a corrupt RAW")
@@ -129,8 +129,6 @@ enum TrialTests {
         check(studio.art == adjusted && studio.refinement == refined, "reopening a preview restores its adjustments")
         studio.resetActiveTrial(); check(studio.art == chosen.original && studio.refinement == Refinement(), "reset returns to the generated preview")
         studio.undo(); check(studio.art == adjusted && studio.refinement == refined, "reset is undoable")
-        studio.chooseMaterial()
-        check(studio.stage == .material && studio.trials.count == 36, "choosing material preserves previews until new generation succeeds")
         studio.showTrials()
         studio.toggleFavourite(chosen.id); studio.toggleFavourite(other.id)
         studio.toggleFavourite(UUID())
@@ -186,18 +184,14 @@ enum TrialTests {
         studio.showTrials()
         let empty = output.appendingPathComponent("trial-empty", isDirectory: true)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-        studio.setSourceFolder(empty, scan: false); studio.makeTrials(); wait { !studio.makingTrials }
+        studio.setSourceFolder(empty); studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.error != nil && studio.trials.map(\.id) == partial,
               "an empty folder preserves the previous trials")
         studio.error = nil
-        studio.setSourceFolder(empty.appendingPathComponent("missing"), scan: false)
+        studio.setSourceFolder(empty.appendingPathComponent("missing"))
         studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.error != nil && studio.trials.map(\.id) == partial, "an unavailable source preserves previous trials")
-        studio.error = nil; studio.setSourceFolder(folder, scan: false)
-        studio.makeTrials(); studio.clearSourceFolder()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        check(!studio.makingTrials && studio.sourceFolder == nil && studio.trials.map(\.id) == partial,
-              "disconnecting a source cancels generation without discarding trials")
+        studio.error = nil; studio.setSourceFolder(folder)
         for (url, bytes) in originals { check(try Data(contentsOf: url) == bytes, "batch leaves original \(url.lastPathComponent) unchanged") }
         if let rawPath = ProcessInfo.processInfo.environment["MELD_RAW_FIXTURE"] {
             let rawFolder = output.appendingPathComponent("trial-raw", isDirectory: true)
@@ -206,7 +200,7 @@ enum TrialTests {
             let rawURL = rawFolder.appendingPathComponent("material.NEF")
             try data.write(to: rawURL)
             let rawStudio = Studio(restoreSource: false)
-            rawStudio.setSourceFolder(rawFolder, scan: false)
+            rawStudio.setSourceFolder(rawFolder)
             rawStudio.makeTrials(); wait { !rawStudio.makingTrials }
             check(rawStudio.error == nil && rawStudio.trials.count == 36, "a single real RAW produces 36 previews")
             check(Set(rawStudio.trials.map { hash($0.thumbnail) }).count == 36, "RAW-only trials remain varied")
@@ -536,7 +530,7 @@ enum TrialTests {
             sliders = sliders && art == original
         }
         check(sliders, "distortion, colour and pattern at 0 turn their stages off, keep coverage and the texture cap, and 100% restores the recipe")
-        // Inspector edits survive the simple controls: mirror four ways, a motion blur and a
+        // Inspector edits survive the Adjust sliders: mirror four ways, a motion blur and a
         // gradient map set by hand stay as set while Distortion and Colour move.
         var edited = rich
         edited.effects.symmetry = .both; edited.effects.blur = .motion; edited.effects.blurAmount = 0.05; edited.effects.blurMix = 0.6
@@ -546,7 +540,7 @@ enum TrialTests {
         Refinement.apply("distortion", value: 0, previous: 0.6, original: rich, to: &nudgedArt)
         Refinement.apply("colour", value: 0.5, previous: 1, original: rich, to: &nudgedArt)
         check(nudgedArt.effects == edited.effects && nudgedArt.warp.wave == 0 && abs(nudgedArt.warp.saturation - rich.warp.saturation * 0.5) < 1e-9,
-              "the simple controls keep stage settings edited under More controls and still scale the rest")
+              "the Adjust sliders keep settings edited in the Canvas tab and still scale the rest")
         // The heaviest combinations over the strongest warps still render at export size
         // within the 128 MB render-task memory target.
         var heavy = true

@@ -26,11 +26,18 @@ enum CanvasZoomGeometry {
     }
 }
 
+/// A menu command for the canvas. `count` tells two equal commands apart.
+struct CanvasZoomRequest: Equatable {
+    /// 1 zooms in, -1 out, and 0 fits.
+    var step = 0, count = 0
+}
+
 struct ZoomCanvas<Content: View>: View {
     var ratio: CGFloat
     var tint: Color
     /// A new value returns to Fit.
     var fitWhenChanged: AnyHashable? = nil
+    var request = CanvasZoomRequest()
     var resolutionChanged: (Bool) -> Void
     @ViewBuilder var content: (CGSize) -> Content
     @Environment(\.displayScale) private var displayScale
@@ -58,6 +65,9 @@ struct ZoomCanvas<Content: View>: View {
                 manualScale = min(CanvasZoomGeometry.maximum,
                                   max(CanvasZoomGeometry.minimum, (pinchStart ?? scale) * value.magnification))
             }.onEnded { _ in pinchStart = nil })
+            .onChange(of: request) { _, request in
+                manualScale = request.step == 0 ? nil : min(CanvasZoomGeometry.maximum, max(CanvasZoomGeometry.minimum, scale * pow(1.25, CGFloat(request.step))))
+            }
             .overlay(alignment: .bottom) {
                 zoomControl(scale: scale)
                     .padding(.bottom, 8)
@@ -72,19 +82,19 @@ struct ZoomCanvas<Content: View>: View {
             Button("Fit") { manualScale = nil }
                 .buttonStyle(.borderless)
                 .fontWeight(manualScale == nil ? .semibold : .regular)
-                .foregroundStyle(manualScale == nil ? tint : .primary)
+                .foregroundStyle(.primary)
                 .frame(width: 30, height: 24)
-                .accessibilityLabel("Fit artwork in window")
+                .accessibilityLabel("Zoom to Fit").accessibilityIdentifier("zoom-fit")
                 .accessibilityAddTraits(manualScale == nil ? .isSelected : [])
-                .help("Fit artwork in window")
+                .help("Fit the picture in the window (⌘0)")
             ResettableSlider(value: Binding(get: { CanvasZoomGeometry.fraction(scale) },
                                   set: { manualScale = CanvasZoomGeometry.scale($0) }),
-                             range: 0...1, label: "Canvas zoom", reset: { manualScale = nil },
+                             range: 0...1, label: "Canvas zoom", identifier: "slider-zoom", reset: { manualScale = nil },
                              small: true, fill: NSColor(tint),
-                             valueDescription: "\(Int((scale * 100).rounded())) percent",
+                             valueDescription: percent(scale),
                              help: "Double-click to fit. Scroll to pan. At 100%, one pixel of a 2400-pixel export fills one display pixel.")
                 .frame(width: 105)
-            Text("\(Int((scale * 100).rounded()))%")
+            Text(percent(scale))
                 .font(.caption.monospacedDigit()).frame(width: 40, alignment: .trailing)
         }
         .controlSize(.small)

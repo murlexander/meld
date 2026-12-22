@@ -155,7 +155,7 @@ enum PipelineTests {
         for (i, source) in sources.enumerated() { try Renderer.normalizedPNG(source.layer.image!.pixels, maximum: 2400)!.write(to: setFolder.appendingPathComponent("s\(i).png")) }
         for url in candidates where url.pathExtension == "png" { try FileManager.default.copyItem(at: url, to: setFolder.appendingPathComponent(url.lastPathComponent)) }
         let studio = Studio(restoreSource: false, starter: false)
-        studio.setSourceFolder(setFolder, scan: false)
+        studio.setSourceFolder(setFolder)
         studio.makeTrials()
         var sawPartial = false
         wait {
