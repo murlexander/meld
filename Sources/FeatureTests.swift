@@ -28,7 +28,7 @@ enum FeatureTests {
         }
         let studio = Studio(restoreSource: false, starter: false)
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.tests.\(UUID().uuidString)"))
-        studio.setSourceFolder(folder, scan: false)
+        studio.setSourceFolder(folder)
         studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.trials.count == 36 && studio.groups.count == 1, "a first set forms one row of 36 previews")
         check(studio.trials.map(\.number) == Array(1...36), "a first set is numbered 1 to 36")
@@ -101,9 +101,7 @@ enum FeatureTests {
         studio.picksOnly = true
         check(studio.gridSelection.map { studio.favouriteTrials.contains($0) } == true, "showing picks keeps a visible selection")
         studio.picksOnly = false
-        studio.chooseMaterial()
-        check(studio.commandTarget == nil && !studio.canMakeVariations, "menu commands have no hidden target at source selection")
-        studio.showTrials()
+        check(Studio(restoreSource: false, starter: false).commandTarget == nil, "menu commands have no target on the start screen")
         studio.openTrial(firstPicks[1])
 
         // Value studies change only the displayed preview.
@@ -134,7 +132,7 @@ enum FeatureTests {
         let base = studio.activeTrial!
         let edited = studio.art
         let groupsBefore = studio.groups.count, countBefore = studio.trials.count
-        studio.setSourceFolder(folder.appendingPathComponent("disconnected"), scan: false)
+        studio.setSourceFolder(folder.appendingPathComponent("disconnected"))
         studio.makeVariations(of: base.id); wait { !studio.makingTrials }
         let variations = studio.trials.filter { $0.group == studio.groups[0].id }
         check(studio.error == nil && studio.groups.count == groupsBefore + 1 && variations.count == 12 && studio.trials.count == countBefore + 12,
@@ -169,7 +167,7 @@ enum FeatureTests {
               "stopping variations keeps finished ones and every earlier preview")
 
         // Sharing: export names stay unique across rows, copy and drag produce full-size PNGs.
-        studio.setSourceFolder(folder, scan: false)
+        studio.setSourceFolder(folder)
         studio.showTrials()
         studio.toggleFavourite(variations[0].id)
         let picks = studio.trials.filter { studio.favouriteTrials.contains($0.id) }

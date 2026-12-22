@@ -140,15 +140,14 @@ enum SelfTest {
         check(actions.art.layers == afterRemoval, "one undo reverses one remove command")
         actions.undo()
         check(actions.art.layers == beforeDuplicate, "removal restores all layer data on undo")
-        for name in ["Flow", "Vortex", "Blocks", "Halftone", "Slits", "Mosaic"] {
+        for name in ["Flow", "Vortex", "Blocks"] {
+            actions.change("before-\(name)") { $0.structure = .starting(.mosaic, palette: []); $0.warp.saturation = 0.6; $0.warp.twist = -3 }
             let beforePreset = actions.art
-            // Over another structure, so a leftover would show.
-            actions.preset(name == "Mosaic" ? "Slits" : "Mosaic"); actions.preset(name)
-            let structure = actions.art.structure
-            check(actions.art != beforePreset && (structure.active ? structure.kind.label == name : ["Flow", "Vortex", "Blocks"].contains(name)), "\(name) preset changes the canvas and replaces any structure")
+            actions.preset(name)
+            var rest = actions.art; rest.warp = beforePreset.warp
+            check(actions.art.warp != beforePreset.warp && actions.art.warp.twist != -3 && actions.art.warp.saturation == 0.6 && rest == beforePreset, "\(name) replaces the distortion and nothing else")
             actions.undo()
-            actions.undo()
-            check(actions.art == beforePreset, "\(name) preset is undoable")
+            check(actions.art == beforePreset, "\(name) is undoable")
         }
         let warpDefaults: [(WritableKeyPath<Warp, Double>, Double)] = [
             (\.wave, 0), (\.twist, 0), (\.bulge, 0), (\.pixel, 0),
@@ -230,58 +229,31 @@ enum SelfTest {
         check(orientedImage.width == 40 && orientedImage.height == 80, "camera orientation is applied when importing")
         var originals: [URL: Data] = [:]
         for url in deep.urls { originals[url] = try Data(contentsOf: url) }
-        let library = Studio(restoreSource: false); let originalArt = library.art
-        library.setSourceFolder(materials, scan: false)
-        check(library.sourceFolder == materials && !library.sourceScanning && library.sourceCount == 0,
-              "remembered source is available without an automatic scan")
-        library.setSourceFolder(materials); waitFor { !library.sourceScanning }
-        check(library.sourceCount == 7, "source folder appears in the model")
-        library.randomize(); waitFor { !library.gathering }
-        let mixed = library.art
-        let picked = mixed.layers.filter { $0.material == .image }
-        let pickedFiles = Set(picked.compactMap(\.sourcePath))
-        check((2...3).contains(pickedFiles.count) && picked.allSatisfy { $0.image != nil && $0.sourcePath != nil }, "Surprise me loads random source images")
-        check(picked.count - pickedFiles.count <= 1, "a composition selects distinct files; only an echo stage repeats one")
-        check(mixed.layers.contains { $0.material != .image } || mixed.structure.active, "source compositions include a pattern or a structure")
-        check(renderer.render(mixed, longEdge: 320) != nil, "folder composition renders")
-        library.undo(); check(library.art == originalArt, "undo restores the canvas before folder surprise")
-        library.redo(); check(library.art == mixed, "redo restores folder composition")
-        let firstPaths = Set(picked.compactMap(\.sourcePath))
-        library.randomize(); waitFor { !library.gathering }
-        let secondPaths = Set(library.art.layers.filter { $0.material == .image }.compactMap(\.sourcePath))
-        check(firstPaths.isDisjoint(with: secondPaths), "the next surprise favours unused material")
-        library.refreshSource(); waitFor { !library.sourceScanning }
-        check(library.sourceCount == 7, "manual rescan includes subfolders")
-        library.randomize()
-        library.change("intervening-edit") { $0.warp.twist = -4.5 }
-        let edited = library.art; waitFor { !library.gathering }
-        check(library.art == edited, "an in-flight surprise never overwrites newer edits")
+        let library = Studio(restoreSource: false, starter: false)
+        library.setSourceFolder(materials)
+        check(library.sourceFolder == materials && !library.materialsBusy && library.stage == .material, "a chosen folder isn't read until a set is made")
+        library.makeTrials(count: 3); waitFor { !library.makingTrials }
+        check(library.trials.count == 3 && library.trials.allSatisfy { $0.art.layers.filter { $0.material == .image }.allSatisfy { $0.image != nil && $0.sourcePath != nil } }, "a set uses the folder's photos")
         for (url, data) in originals { check(try Data(contentsOf: url) == data, "original \(url.lastPathComponent) stays unchanged") }
         let nestedOnly = output.appendingPathComponent("nested-only-\(UUID())", isDirectory: true)
         let deepFolder = nestedOnly.appendingPathComponent("one/two", isDirectory: true)
         try FileManager.default.createDirectory(at: deepFolder, withIntermediateDirectories: true)
         try sample.write(to: deepFolder.appendingPathComponent("photo.png"))
-        let nestedStudio = Studio(restoreSource: false)
-        nestedStudio.setSourceFolder(nestedOnly); waitFor { !nestedStudio.sourceScanning }
-        check(nestedStudio.sourceCount == 1, "source scan finds images two subfolders deep")
-        nestedStudio.randomize(); waitFor { !nestedStudio.gathering }
-        check(nestedStudio.error == nil && Set(nestedStudio.art.layers.filter { $0.material == .image }.map(\.sourcePath)) == [deepFolder.appendingPathComponent("photo.png").path],
-              "Surprise me uses images when only subfolders contain material")
+        let nestedStudio = Studio(restoreSource: false, starter: false)
+        nestedStudio.setSourceFolder(nestedOnly); nestedStudio.makeTrials(count: 2); waitFor { !nestedStudio.makingTrials }
+        check(nestedStudio.error == nil && Set(nestedStudio.trials.flatMap { $0.art.layers.compactMap(\.sourcePath) }) == [deepFolder.appendingPathComponent("photo.png").path],
+              "a set uses photos that are only in subfolders")
+        // Each set reads the folder as it is then.
+        try sample.write(to: nestedOnly.appendingPathComponent("added.png")); try FileManager.default.removeItem(at: deepFolder.appendingPathComponent("photo.png"))
+        nestedStudio.makeTrials(count: 2); waitFor { !nestedStudio.makingTrials }
+        check(Set(nestedStudio.trials.flatMap { $0.art.layers.compactMap(\.sourcePath) }) == [nestedOnly.appendingPathComponent("added.png").path], "the next set sees files added and removed since")
         let empty = output.appendingPathComponent("empty-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-        library.setSourceFolder(empty); waitFor { !library.sourceScanning }
-        let beforeEmpty = library.art
-        library.randomize(); waitFor { !library.gathering }
-        check(library.art == beforeEmpty && library.error != nil, "empty folder explains the problem without changing artwork")
-        library.error = nil
-        library.setSourceFolder(empty.appendingPathComponent("missing")); waitFor { !library.sourceScanning }
-        library.randomize(); waitFor { !library.gathering }
-        check(library.art == beforeEmpty && library.error != nil, "missing folder leaves the artwork intact")
-        library.clearSourceFolder()
-        check(library.sourceFolder == nil && library.sourceCount == 0, "source folder can be disconnected")
-        library.error = nil; library.randomize()
-        check(library.art.layers.filter { $0.material == .image } == beforeEmpty.layers.filter { $0.material == .image }
-            && library.art.layers.map(\.id) == beforeEmpty.layers.map(\.id), "without a folder Surprise me keeps current image material")
+        for folder in [empty, empty.appendingPathComponent("missing")] {
+            let first = Studio(restoreSource: false, starter: false)
+            first.setSourceFolder(folder); first.makeTrials(); waitFor { !first.makingTrials }
+            check(first.error != nil && first.stage == .material, "a folder without photos explains itself on the start screen")
+        }
         if let rawPath = ProcessInfo.processInfo.environment["MELD_RAW_FIXTURE"] {
             let rawURL = URL(fileURLWithPath: rawPath)
             let rawOriginal = try Data(contentsOf: rawURL)
@@ -289,13 +261,6 @@ enum SelfTest {
             check(loaded.layer.name.contains("RAW") && loaded.layer.image != nil, "real Nikon NEF loads as an embedded image")
             print(loaded.usedRawPreview ? "RAW fixture used embedded preview fallback" : "RAW fixture developed with native decoder")
             check(try Data(contentsOf: rawURL) == rawOriginal, "RAW original remains unchanged")
-            let rawFolder = output.appendingPathComponent("raw-only-\(UUID())", isDirectory: true)
-            try FileManager.default.createDirectory(at: rawFolder, withIntermediateDirectories: true)
-            try rawOriginal.write(to: rawFolder.appendingPathComponent("photo.NEF"))
-            let rawStudio = Studio(restoreSource: false); rawStudio.setSourceFolder(rawFolder)
-            waitFor { !rawStudio.sourceScanning }; rawStudio.randomize(); waitFor { !rawStudio.gathering }
-            check(Set(rawStudio.art.layers.filter { $0.material == .image }.map(\.sourcePath)).count == 1 && rawStudio.error == nil, "Surprise me works in a RAW-only folder")
-            check(renderer.render(rawStudio.art, longEdge: 320) != nil, "RAW-based experiment renders")
         }
         let c = Renderer.canvas(w: 1024, h: 1024)!
         c.addPath(CGPath(roundedRect: CGRect(x: 35, y: 35, width: 954, height: 954), cornerWidth: 205, cornerHeight: 205, transform: nil)); c.clip()

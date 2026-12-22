@@ -3,42 +3,48 @@ import AppKit
 
 private typealias TrialState<Value> = SwiftUI.State<Value>
 
-struct MaterialView: View {
+/// What Meld shows while there are no previews.
+struct StartView: View {
     @Bindable var studio: Studio
+    @TrialState private var dropTarget = false
     var body: some View {
         VStack(spacing: 22) {
-            Spacer()
-            Image(systemName: "folder").font(.system(size: 44, weight: .light)).foregroundStyle(.secondary)
-            Text("Start with your material").font(.title2.weight(.medium))
-            Text("Meld will turn your images into 36 possibilities.").foregroundStyle(.secondary)
+            Image(systemName: "folder").font(.system(size: 44, weight: .light)).foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text("Choose a folder of photos").font(.title2.weight(.medium)).accessibilityAddTraits(.isHeader)
+                Text("Meld makes 36 abstract previews from it. RAW files and subfolders are included.").foregroundStyle(.secondary)
+            }.multilineTextAlignment(.center)
             VStack(spacing: 16) {
-                Button { studio.chooseSourceFolder() } label: {
-                    Label(studio.sourceFolder?.lastPathComponent ?? "Choose source folder…", systemImage: "folder")
-                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, minHeight: 24)
-                }.modifier(StudioButtons()).controlSize(.large)
-                    .help(studio.sourceFolder?.path ?? "Choose photos, textures, or RAW files")
-                if studio.sourceFolder != nil {
-                    Picker("Format", selection: $studio.batchAspect) {
-                        Text("Square").tag("Square"); Text("Portrait").tag("Portrait"); Text("Landscape").tag("Landscape")
-                    }.pickerStyle(.segmented).labelsHidden()
-                    Button { studio.makeTrials() } label: {
-                        Label("Generate 36 previews", systemImage: "sparkles").frame(maxWidth: .infinity, minHeight: 28)
-                    }.modifier(StudioButtons(prominent: true)).controlSize(.large)
-                        .disabled(studio.materialsBusy || studio.makingTrials || studio.exportingTrials).keyboardShortcut(.defaultAction)
+                if let folder = studio.sourceFolder {
+                    folderButton(folder.lastPathComponent).buttonStyle(.bordered).help("Choose another folder (⌘O)\n\(folder.path)")
+                    HStack {
+                        Text("Format").accessibilityHidden(true)
+                        Spacer()
+                        Picker("Format", selection: $studio.batchAspect) {
+                            ForEach(Artwork.aspects, id: \.self) { Text($0).tag($0) }
+                        }.pickerStyle(.segmented).labelsHidden().fixedSize().tint(.meldFill).accessibilityIdentifier("format")
+                    }
+                    Button { studio.makeTrials() } label: { Text("Make 36 Previews").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent).tint(.meldFill).keyboardShortcut(.defaultAction)
+                        .disabled(!studio.canMakeTrials).accessibilityIdentifier("make")
+                } else {
+                    folderButton("Choose Folder…").buttonStyle(.borderedProminent).tint(.meldFill).help("Choose a folder of photos (⌘O)")
                 }
-                Text("Photos, textures and RAW. Subfolders included.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.frame(width: 360)
-            if studio.sourceScanning { ProgressView().controlSize(.small) }
+                if studio.canBringBack {
+                    Button("Bring Back Previous Session") { studio.bringBackSession() }.buttonStyle(.bordered).accessibilityIdentifier("bring-back")
+                }
+            }.controlSize(.large).frame(width: 360)
             if let problem = studio.sessionProblem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
-            if !studio.trials.isEmpty {
-                Button("Back to previews") { studio.showTrials() }.buttonStyle(.plain).foregroundStyle(.secondary)
-            } else if studio.canBringBack {
-                Button("Bring back previous session") { studio.bringBackSession() }.buttonStyle(.plain).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor)).navigationTitle("Meld")
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .overlay { if dropTarget { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.meldAccent, lineWidth: 3).padding(8) } }
+            .dropDestination(for: URL.self) { urls, _ in studio.dropFolder(urls) } isTargeted: { dropTarget = $0 }
+            .navigationTitle("Meld")
+    }
+    private func folderButton(_ title: String) -> some View {
+        Button { studio.chooseSourceFolder() } label: {
+            Label(title, systemImage: "folder").lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity)
+        }.accessibilityLabel("Choose Folder…").accessibilityValue(studio.sourceFolder?.lastPathComponent ?? "").accessibilityIdentifier("folder")
     }
 }
 
@@ -122,12 +128,9 @@ struct TrialsView: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             if studio.makingTrials { ProgressView(); Text(studio.trialMessage) }
-            else if studio.picksOnly {
-                Text("Star a preview to add it to your picks.")
-                Button("Show all previews") { studio.picksOnly = false }.buttonStyle(.bordered)
-            } else {
-                Text("No previews yet.")
-                Button("Choose material") { studio.chooseMaterial() }.buttonStyle(.bordered)
+            else {
+                Text("You have no picks yet. The star below a preview adds it.")
+                Button("Show All Previews") { studio.picksOnly = false }.buttonStyle(.bordered).accessibilityIdentifier("show-all")
             }
         }.foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 120)
     }
@@ -256,33 +259,43 @@ private struct TrialsToolbar: View, Equatable {
     static func == (a: Self, b: Self) -> Bool { a.studio === b.studio }
     var body: some View {
         Color.clear.toolbar {
-            ToolbarItemGroup(placement: .navigation) { SourceButton(studio: studio) }
+            ToolbarItem(placement: .navigation) { FolderButton(studio: studio) }
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .navigation) }
+            ToolbarItem(placement: .navigation) { FilterPicker(studio: studio) }
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .principal) { TrialsStatus(studio: studio) }
                     .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .principal) { TrialsStatus(studio: studio) }
             }
-            ToolbarItemGroup {
-                PicksToggle(studio: studio)
-                VariationsButton(studio: studio)
-            }
+            ToolbarItem { MakeButton(studio: studio) }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed) }
-            ToolbarItem { GenerateButton(studio: studio) }
+            ToolbarItem { VariationsButton(studio: studio) }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed) }
             ToolbarItem { ExportPicksButton(studio: studio) }
         }
     }
 
-    private struct SourceButton: View {
+    private struct FolderButton: View {
         var studio: Studio
         var body: some View {
-            Button { studio.chooseMaterial() } label: {
-                Label(studio.trialsFolder?.lastPathComponent ?? studio.sourceFolder?.lastPathComponent ?? "Source folder", systemImage: "folder")
+            Button { studio.chooseSourceFolder() } label: {
+                Label(studio.sourceFolder?.lastPathComponent ?? "Folder", systemImage: "folder")
                     .labelStyle(.titleAndIcon).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
             }
-            .accessibilityLabel("Choose material")
-            .help("Choose material for the next set · \(studio.trialsFolder?.path ?? studio.sourceFolder?.path ?? "No source folder")")
+            .accessibilityLabel("Choose Folder…").accessibilityValue(studio.sourceFolder?.lastPathComponent ?? "none").accessibilityIdentifier("folder")
+            .help("Choose the folder for the next set (⌘O)\n\(studio.sourceFolder?.path ?? "No folder chosen")")
+        }
+    }
+    private struct FilterPicker: View {
+        @Bindable var studio: Studio
+        var body: some View {
+            Picker("Show", selection: $studio.picksOnly) {
+                Text("All").tag(false)
+                Text("Picks").tag(true)
+            }
+            .pickerStyle(.segmented).tint(.meldFill).accessibilityIdentifier("filter")
+            .help("Show all previews or only your picks")
         }
     }
     private struct TrialsStatus: View {
@@ -301,40 +314,22 @@ private struct TrialsToolbar: View, Equatable {
                 .frame(maxWidth: 320).help(studio.trialMessage)
         }
     }
-    private struct PicksToggle: View {
+    private struct MakeButton: View {
         @Bindable var studio: Studio
         var body: some View {
-            Toggle(isOn: $studio.picksOnly) {
-                Image(systemName: studio.picksOnly ? "star.fill" : "star")
-            }
-            .toggleStyle(.button).accessibilityLabel("Show picks only")
-            .accessibilityValue(counted(studio.favouriteTrials.count, "pick"))
-            .help(studio.picksOnly ? "Show all previews" : "Show \(counted(studio.favouriteTrials.count, "picked preview"))")
-        }
-    }
-    private struct VariationsButton: View {
-        var studio: Studio
-        var body: some View {
-            Menu { FocusButtons(studio: studio, id: studio.gridSelection, shortcuts: true) } label: {
-                // The toolbar announces the image's own description, which is "burst" for this symbol,
-                // whatever label the button has.
-                Label { Text("Variations") } icon: { Image(nsImage: NSImage(systemSymbolName: "square.stack.3d.down.right", accessibilityDescription: "Variations")!) }
-            } primaryAction: { if let id = studio.gridSelection { studio.makeVariations(of: id) } }
-            .disabled(!studio.canMakeVariations)
-            .help("Make 12 variations of the selected preview (V). The arrow varies only composition, colour or pattern.")
-        }
-    }
-    private struct GenerateButton: View {
-        var studio: Studio
-        var body: some View {
             if studio.makingTrials {
-                Button { studio.cancelTrials() } label: { Image(systemName: "stop.fill") }
-                    .accessibilityLabel("Stop generation").help("Stop and keep completed previews")
+                Button { studio.stop() } label: { Image(systemName: "stop.fill") }
+                    .accessibilityLabel("Stop").accessibilityIdentifier("stop").help("Stop and keep the finished previews (⌘.)")
             } else {
-                Button { studio.makeTrials() } label: { Image(systemName: "sparkles") }
-                    .disabled(studio.sourceFolder == nil || studio.materialsBusy || studio.exportingTrials)
-                    .accessibilityLabel("New 36 previews")
-                    .help("Make a new set from the source folder; your picks stay (⌘R)")
+                Menu {
+                    Picker("Format", selection: $studio.batchAspect) {
+                        ForEach(Artwork.aspects, id: \.self) { Text($0).tag($0) }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Label { Text("Make 36 Previews") } icon: { Image(nsImage: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Make 36 Previews")!) }
+                } primaryAction: { studio.makeTrials() }
+                .disabled(!studio.canMakeTrials).accessibilityIdentifier("make")
+                .help("Make 36 previews from the folder (⌘R). Picks and adjusted previews stay. The arrow sets the format.")
             }
         }
     }
@@ -342,15 +337,15 @@ private struct TrialsToolbar: View, Equatable {
         var studio: Studio
         var body: some View {
             if studio.exportingTrials {
-                Button { studio.cancelTrialExport() } label: { Image(systemName: "stop.fill") }
-                    .accessibilityLabel("Stop export").help("Stop and keep completed exports")
+                Button { studio.stop() } label: { Image(systemName: "stop.fill") }
+                    .accessibilityLabel("Stop").accessibilityIdentifier("stop").help("Stop and keep the finished pictures (⌘.)")
             } else {
                 Button { studio.exportTrials() } label: {
                     Image(systemName: "square.and.arrow.up").offset(y: -1)
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.circle)
-                .disabled(studio.favouriteTrials.isEmpty || studio.makingTrials || studio.materialsBusy)
-                .accessibilityLabel("Export picks").help("Export \(counted(studio.favouriteTrials.count, "pick")) as PNGs and a contact sheet")
+                .buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(.meldFill)
+                .disabled(!studio.canExportPicks).accessibilityLabel("Export Picks…").accessibilityIdentifier("export")
+                .help("Export \(counted(studio.favouriteTrials.count, "pick")) as pictures with a contact sheet (⌘E)")
             }
         }
     }

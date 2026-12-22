@@ -29,7 +29,7 @@ enum TrialTests {
         let originals = try urls.map { ($0, try Data(contentsOf: $0)) }
         let studio = Studio(restoreSource: false)
         studio.batchAspect = "Portrait"
-        studio.setSourceFolder(folder, scan: false)
+        studio.setSourceFolder(folder)
         let art = studio.art, selection = studio.selected, revision = studio.revision
         studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.error == nil && studio.trials.count == 36, "a folder creates 36 reviewable previews despite a corrupt RAW")
@@ -129,8 +129,6 @@ enum TrialTests {
         check(studio.art == adjusted && studio.refinement == refined, "reopening a preview restores its adjustments")
         studio.resetActiveTrial(); check(studio.art == chosen.original && studio.refinement == Refinement(), "reset returns to the generated preview")
         studio.undo(); check(studio.art == adjusted && studio.refinement == refined, "reset is undoable")
-        studio.chooseMaterial()
-        check(studio.stage == .material && studio.trials.count == 36, "choosing material preserves previews until new generation succeeds")
         studio.showTrials()
         studio.toggleFavourite(chosen.id); studio.toggleFavourite(other.id)
         studio.toggleFavourite(UUID())
@@ -186,18 +184,14 @@ enum TrialTests {
         studio.showTrials()
         let empty = output.appendingPathComponent("trial-empty", isDirectory: true)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-        studio.setSourceFolder(empty, scan: false); studio.makeTrials(); wait { !studio.makingTrials }
+        studio.setSourceFolder(empty); studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.error != nil && studio.trials.map(\.id) == partial,
               "an empty folder preserves the previous trials")
         studio.error = nil
-        studio.setSourceFolder(empty.appendingPathComponent("missing"), scan: false)
+        studio.setSourceFolder(empty.appendingPathComponent("missing"))
         studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.error != nil && studio.trials.map(\.id) == partial, "an unavailable source preserves previous trials")
-        studio.error = nil; studio.setSourceFolder(folder, scan: false)
-        studio.makeTrials(); studio.clearSourceFolder()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        check(!studio.makingTrials && studio.sourceFolder == nil && studio.trials.map(\.id) == partial,
-              "disconnecting a source cancels generation without discarding trials")
+        studio.error = nil; studio.setSourceFolder(folder)
         for (url, bytes) in originals { check(try Data(contentsOf: url) == bytes, "batch leaves original \(url.lastPathComponent) unchanged") }
         if let rawPath = ProcessInfo.processInfo.environment["MELD_RAW_FIXTURE"] {
             let rawFolder = output.appendingPathComponent("trial-raw", isDirectory: true)
@@ -206,7 +200,7 @@ enum TrialTests {
             let rawURL = rawFolder.appendingPathComponent("material.NEF")
             try data.write(to: rawURL)
             let rawStudio = Studio(restoreSource: false)
-            rawStudio.setSourceFolder(rawFolder, scan: false)
+            rawStudio.setSourceFolder(rawFolder)
             rawStudio.makeTrials(); wait { !rawStudio.makingTrials }
             check(rawStudio.error == nil && rawStudio.trials.count == 36, "a single real RAW produces 36 previews")
             check(Set(rawStudio.trials.map { hash($0.thumbnail) }).count == 36, "RAW-only trials remain varied")

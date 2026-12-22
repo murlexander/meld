@@ -24,7 +24,7 @@ private typealias AppState<Value> = SwiftUI.State<Value>
         let isolated = CommandLine.arguments.contains("--ui-test")
         let model = Studio(restoreSource: !isolated, starter: false, session: isolated ? nil : SessionStore(SessionStore.standard))
         if isolated, let i = CommandLine.arguments.firstIndex(of: "--ui-test-source"), i+1 < CommandLine.arguments.count {
-            model.setSourceFolder(URL(fileURLWithPath: CommandLine.arguments[i+1]), scan: false)
+            model.setSourceFolder(URL(fileURLWithPath: CommandLine.arguments[i+1]))
         }
         _studio = AppState(initialValue: model)
     }
@@ -34,11 +34,10 @@ private typealias AppState<Value> = SwiftUI.State<Value>
         }.defaultSize(width: 1280, height: 820).windowStyle(.automatic).windowToolbarStyle(.unified)
             .commands {
                 CommandGroup(replacing: .newItem) {
-                    Button("Choose Material…") { studio.chooseMaterial() }.keyboardShortcut("n")
+                    Button("Choose Folder…") { studio.chooseSourceFolder() }.keyboardShortcut("n")
                     Button("Open Recipe…") { studio.openRecipePanel() }.keyboardShortcut("o").disabled(!studio.canOpenRecipes)
                     Button("Generate 36 Previews") { studio.makeTrials() }.keyboardShortcut("r")
                         .disabled(studio.sourceFolder == nil || studio.materialsBusy || studio.makingTrials || studio.exportingTrials)
-                    Button("Back to Previews") { studio.showTrials() }.disabled(studio.trials.isEmpty)
                     Button("Start Fresh") { studio.startFresh() }.disabled(!studio.canStartFresh)
                     Button("Bring Back Previous Session") { studio.bringBackSession() }.disabled(!studio.canBringBack)
                     Button("Make 12 Variations") {

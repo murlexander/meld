@@ -79,7 +79,7 @@ struct ZoomCanvas<Content: View>: View {
                 .help("Fit artwork in window")
             ResettableSlider(value: Binding(get: { CanvasZoomGeometry.fraction(scale) },
                                   set: { manualScale = CanvasZoomGeometry.scale($0) }),
-                             range: 0...1, label: "Canvas zoom", reset: { manualScale = nil },
+                             range: 0...1, label: "Canvas zoom", identifier: "slider-zoom", reset: { manualScale = nil },
                              small: true, fill: NSColor(tint),
                              valueDescription: "\(Int((scale * 100).rounded())) percent",
                              help: "Double-click to fit. Scroll to pan. At 100%, one pixel of a 2400-pixel export fills one display pixel.")

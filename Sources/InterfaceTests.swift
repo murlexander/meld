@@ -23,8 +23,9 @@ enum InterfaceTests {
         var seeds = RecipeRandom(seed: 3)
         studio.nextSeed = { seeds.next() }
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.tests.\(UUID().uuidString)"))
-        studio.setSourceFolder(photos, scan: false)
+        studio.setSourceFolder(photos)
         selection(studio)
+        folder(studio, photos: photos, root: root)
         try adjusted(studio, root: root)
         original(studio)
     }
@@ -46,6 +47,19 @@ enum InterfaceTests {
         studio.gridSelection = nil; studio.picksOnly = true
         check(studio.gridSelection == earlier, "without a selection the first visible preview is selected")
         studio.picksOnly = false
+    }
+
+    private static func folder(_ studio: Studio, photos: URL, root: URL) {
+        let other = root.appendingPathComponent("elsewhere"), selected = studio.gridSelection, count = studio.trials.count
+        studio.makeVariations(of: selected!); wait { studio.trialProgress > 0 }
+        let row = studio.gridSelection
+        studio.setSourceFolder(other)
+        check(studio.makingTrials && studio.stage == .previews && studio.gridSelection == row && studio.sourceFolder == other, "choosing a folder leaves the grid, the selection and the row being made alone")
+        wait { !studio.makingTrials }
+        check(studio.trials.count == count + 12, "the row is finished")
+        studio.openTrial(selected!); studio.setSourceFolder(photos)
+        check(studio.stage == .refine && studio.activeTrialID == selected, "choosing a folder leaves the open preview alone")
+        studio.showTrials()
     }
 
     private static func adjusted(_ studio: Studio, root: URL) throws {
@@ -76,7 +90,7 @@ enum InterfaceTests {
         check(restored.trials.map(\.number) == Array(1...10) + Array(61...260) && restored.trials.filter(\.adjusted).map(\.number) == Array(6...10) && restored.trials[7].art.warp.contrast == 1.33,
               "adjusted previews return after a relaunch, beyond the 200 other previews")
         check(restored.gridSelection == restored.orderedTrials[0].id, "a session saved without a selection opens with its first preview selected")
-        restored.setSourceFolder(root.appendingPathComponent("photos"), scan: false); make(restored, 3)
+        restored.setSourceFolder(root.appendingPathComponent("photos")); make(restored, 3)
         check(restored.trials.count == 13 && restored.trials.filter(\.adjusted).count == 5, "a new set keeps adjusted previews of a restored session")
         again.release()
     }

@@ -50,7 +50,7 @@ enum SessionTests {
 
         // A session with two sets, a variation row, edited picks and an open, edited preview.
         let studio = first.studio
-        studio.batchAspect = "Portrait"; studio.setSourceFolder(photos, scan: false)
+        studio.batchAspect = "Portrait"; studio.setSourceFolder(photos)
         studio.makeTrials(count: 12); wait { !studio.makingTrials }
         wait { fm.fileExists(atPath: saved.path) }
         check(true, "a session is saved on its own soon after a change")
@@ -121,8 +121,9 @@ enum SessionTests {
         back.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.session-test")); back.pasteboard.clearContents()
         back.copyImage(of: back.trials.first { !$0.waiting.isEmpty }!.id); wait { back.pasteboard.data(forType: .png) != nil }
         check(true, "a restored preview can be copied")
-        back.setSourceFolder(photos, scan: false); back.makeTrials(count: 6); wait { !back.makingTrials }
-        check(back.trials.count == 11 && back.favouriteTrials.count == 5, "a new set keeps restored picks")
+        back.setSourceFolder(photos); back.makeTrials(count: 6); wait { !back.makingTrials }
+        check(back.trials.count == 12 && back.favouriteTrials.count == 5 && back.trials.filter { !back.favouriteTrials.contains($0.id) && $0.adjusted }.count == 1,
+              "a new set keeps restored picks and the restored preview that was adjusted")
         back.saveNow(); second.store.release()
 
         try missing(root: root, home: home, photos: photos, away: away, check: check, wait: wait, open: { open() }, export: export)
@@ -203,7 +204,7 @@ enum SessionTests {
         try fm.moveItem(at: photos, to: away)
         session = open(); studio = session.studio
         attempt(studio, studio.trials[0].id); wait { !studio.photoProblems.isEmpty }
-        studio.setSourceFolder(away, scan: false); wait { studio.photoProblems.isEmpty }
+        studio.setSourceFolder(away); wait { studio.photoProblems.isEmpty }
         studio.showTrials()
         attempt(studio, studio.trials[0].id)
         check(studio.stage == .refine && studio.error == nil, "moved photos are found by name in the source folder")
@@ -246,7 +247,7 @@ enum SessionTests {
         func named() throws -> [String] { try pictures().compactMap { $0["thumbnail"] as? String } }
         func used() -> Int { (fm.enumerator(atPath: session.path)?.compactMap { try? fm.attributesOfItem(atPath: session.appendingPathComponent($0 as! String).path)[.size] as? Int } ?? []).reduce(0, +) }
         var (studio, store) = open(folder)
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
+        studio.setSourceFolder(photos); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
         // Room for four more thumbnails and the new session.json. A write that doesn't fit leaves half a file, as a full disk does.
         let limit = used() + 4 * (names().map { (try? fm.attributesOfItem(atPath: thumbnails.appendingPathComponent($0).path)[.size] as? Int) ?? 0 }.max() ?? 0) + 120_000
         var written = 0
@@ -275,7 +276,7 @@ enum SessionTests {
             if url.pathExtension == "new", !names().isSubset(of: old) { try data.prefix(100).write(to: url); throw CocoaError(.fileWriteOutOfSpace) }
             try data.write(to: url)
         }
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
+        studio.setSourceFolder(photos); studio.makeTrials(count: 6); wait { !studio.makingTrials }; studio.saveNow()
         wait { studio.sessionProblem != nil }
         let saved = SessionStore(root.appendingPathComponent("full-copy")); saved.release()
         try fm.removeItem(at: root.appendingPathComponent("full-copy/Session")); try fm.copyItem(at: session, to: root.appendingPathComponent("full-copy/Session"))
@@ -407,7 +408,7 @@ enum SessionTests {
         // Another copy of Meld.
         let kept = try Data(contentsOf: file), other = open(nil)
         check(other.studio.trials.isEmpty && other.studio.sessionProblem?.contains("Another copy") == true && !other.studio.canStartFresh, "a second copy starts empty and says that it isn't saved")
-        other.studio.setSourceFolder(photos, scan: false); other.studio.makeTrials(count: 6); wait { !other.studio.makingTrials }
+        other.studio.setSourceFolder(photos); other.studio.makeTrials(count: 6); wait { !other.studio.makingTrials }
         other.studio.saveNow()
         check(try Data(contentsOf: file) == kept, "a second copy never writes the session")
 
@@ -419,7 +420,7 @@ enum SessionTests {
         studio.startFresh(); store.release()
         (studio, store) = open(nil)
         check(studio.stage == .material && studio.error == nil && studio.canBringBack, "after Start Fresh the next launch is empty and can still bring the session back")
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 6); wait { !studio.makingTrials }
+        studio.setSourceFolder(photos); studio.makeTrials(count: 6); wait { !studio.makingTrials }
         studio.saveNow()
         check(try studio.trials.map(\.number) == Array(1...6) && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6 + numbers.count, "a fresh session starts at 1 and keeps the previous thumbnails")
         // The two sessions trade places, with an edit that wasn't saved yet.
@@ -442,7 +443,7 @@ enum SessionTests {
         try fm.createDirectory(at: old, withIntermediateDirectories: true); try fm.copyItem(at: past[0], to: old.appendingPathComponent("Session"))
         let returned = SessionStore(old), (contents, note) = returned.load(); returned.release()
         check(note == nil && Set(contents!.trials.map(\.number)) == Set(numbers) && contents!.picks.count == picks && contents!.stale.isEmpty, "a session that was set aside is complete, and opens in place of the Session folder")
-        studio.setSourceFolder(photos, scan: false); studio.makeTrials(count: 5); wait { !studio.makingTrials }
+        studio.setSourceFolder(photos); studio.makeTrials(count: 5); wait { !studio.makingTrials }
         studio.bringBackSession(); studio.startFresh() // The previous session has no picks now.
         check(try aside().count == 1, "a previous session without picks is not set aside")
         studio.bringBackSession(); studio.toggleFavourite(studio.trials[0].id); studio.saveNow()
@@ -560,7 +561,7 @@ enum SessionChild {
         func wait(_ condition: () -> Bool) { while !condition() { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) } }
         func session(_ photos: String) -> (Studio, SessionStore) {
             let store = SessionStore(URL(fileURLWithPath: arguments[1])), studio = Studio(restoreSource: false, starter: false, session: store)
-            studio.setSourceFolder(URL(fileURLWithPath: photos), scan: false)
+            studio.setSourceFolder(URL(fileURLWithPath: photos))
             return (studio, store)
         }
         func describe(_ studio: Studio) -> String { "\(studio.trials.count) previews, \(studio.favouriteTrials.count) picks" }

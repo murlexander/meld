@@ -33,7 +33,7 @@ enum UIBenchmark {
         var seeds = RecipeRandom(seed: 1)
         studio.nextSeed = { seeds.next() }
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.ui-benchmark"))
-        studio.setSourceFolder(URL(fileURLWithPath: args[i + 1], isDirectory: true), scan: false)
+        studio.setSourceFolder(URL(fileURLWithPath: args[i + 1], isDirectory: true))
         let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.toolbarStyle = .unified

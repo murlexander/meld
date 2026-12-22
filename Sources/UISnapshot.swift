@@ -26,7 +26,7 @@ enum UISnapshot {
         var seeds = RecipeRandom(seed: 1)
         studio.nextSeed = { seeds.next() }
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.snapshot"))
-        studio.setSourceFolder(source, scan: false)
+        studio.setSourceFolder(source)
         let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = false
@@ -69,7 +69,7 @@ enum UISnapshot {
             func both(_ name: String) { snap(name); snap("\(name)-dark", appearance: .darkAqua) }
             var (studio, store) = open()
             studio.nextSeed = { seeds.next() }
-            studio.setSourceFolder(source, scan: false)
+            studio.setSourceFolder(source)
             studio.makeTrials(); wait { !studio.makingTrials }
             for i in [1, 4, 9] { studio.toggleFavourite(studio.trials[i].id) }
             studio.makeTrials(); wait { !studio.makingTrials }
@@ -78,7 +78,7 @@ enum UISnapshot {
             studio.saveNow(); store.release()
             (studio, store) = open(); both("10-restored")
             let (second, copy) = open(); both("11-second-copy-start")
-            second.setSourceFolder(source, scan: false); second.makeTrials(count: 12); wait { !second.makingTrials }
+            second.setSourceFolder(source); second.makeTrials(count: 12); wait { !second.makingTrials }
             both("11-second-copy")
             second.openTrial(second.trials[0].id); wait { !second.rendering }; both("11-second-copy-refine"); copy.release()
             store.release()
@@ -145,7 +145,7 @@ enum UISnapshot {
         studio.showTrials()
         snap("7-back-to-previews")
         // More controls for a preview with a masked layer and whole-image stages, in a tall window.
-        RefinementView.startsDetailed = true
+        studio.tab = .canvas
         let staged = studio.orderedTrials.first { t in t.art.layers.contains { $0.mask != .none } && t.art.effects.colour != .none }
             ?? studio.orderedTrials.first { t in t.art.layers.contains { $0.mask != .none } } ?? studio.orderedTrials[0]
         window.setFrame(CGRect(x: -30000, y: -30000, width: 1280, height: 1500), display: false)
@@ -161,10 +161,8 @@ enum UISnapshot {
         }
         window.setContentSize(CGSize(width: 1050, height: 700))
         snap("9d-more-controls-minimum")
-        studio.showTrials(); RefinementView.startsDetailed = false
+        studio.showTrials(); studio.tab = .adjust
         window.setFrame(regularFrame, display: false)
-        studio.chooseMaterial()
-        snap("8-back-to-material")
         sessions()
         window.close()
         exit(0)

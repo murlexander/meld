@@ -7,6 +7,7 @@ struct ResettableSlider: NSViewRepresentable {
     @Binding var value: Double
     var range: ClosedRange<Double>
     var label: String
+    var identifier: String
     var reset: () -> Void
     var small = false
     var fill: NSColor = .secondaryLabelColor
@@ -28,6 +29,7 @@ struct ResettableSlider: NSViewRepresentable {
         slider.controlSize = small ? .small : .regular
         slider.trackFillColor = fill
         slider.setAccessibilityLabel(label)
+        slider.setAccessibilityIdentifier(identifier)
         slider.setAccessibilityValueDescription(valueDescription)
         slider.toolTip = help
         slider.onChange = { value = $0 }

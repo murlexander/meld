@@ -59,7 +59,7 @@ enum LargeExportTests {
         let photos = try files(folder), originals = try photos.mapValues { try Data(contentsOf: $0) }
         let studio = Studio(restoreSource: false, starter: false)
         var seeds = RecipeRandom(seed: 11); studio.nextSeed = { seeds.next() }
-        studio.setSourceFolder(folder, scan: false)
+        studio.setSourceFolder(folder)
         studio.makeTrials(); wait { !studio.makingTrials }
 
         // The large export looks like the preview, and Blocks look like their 2400-pixel export.
@@ -156,7 +156,7 @@ enum LargeExportTests {
 
         // Memory stays level over several large exports, and stopping leaves only finished files.
         let fresh = Studio(restoreSource: false, starter: false)
-        fresh.nextSeed = { seeds.next() }; fresh.setSourceFolder(folder, scan: false)
+        fresh.nextSeed = { seeds.next() }; fresh.setSourceFolder(folder)
         fresh.makeTrials(); wait { !fresh.makingTrials }
         var footprints: [Double] = []
         let run = root.appendingPathComponent("level", isDirectory: true)

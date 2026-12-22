@@ -75,7 +75,7 @@ enum RecipeTests {
 
         // Export, open in another session and export again: an edited preview, a variation and an echo.
         func session() -> Studio {
-            let studio = Studio(restoreSource: false, starter: false); studio.setSourceFolder(folder, scan: false)
+            let studio = Studio(restoreSource: false, starter: false); studio.setSourceFolder(folder)
             var seeds = RecipeRandom(seed: 5); studio.nextSeed = { seeds.next() }
             return studio
         }
@@ -218,7 +218,7 @@ enum RecipeTests {
         try FileManager.default.moveItem(at: used, to: aside.appendingPathComponent(used.lastPathComponent))
         refused(root.appendingPathComponent("One picture.recipe.json"), used.lastPathComponent, "a recipe with a missing photograph is refused and names the file")
         let moved = Studio(restoreSource: false, starter: false)
-        moved.setSourceFolder(root, scan: false)
+        moved.setSourceFolder(root)
         moved.openRecipes([root.appendingPathComponent("One picture.recipe.json")]); wait { !moved.makingTrials }
         check(moved.error == nil && moved.trials.count == 1, "a moved photograph is found by name inside the source folder")
         try originals[(photos.firstIndex { $0.lastPathComponent == used.lastPathComponent }! + 1) % photos.count].write(to: used)

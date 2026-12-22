@@ -197,12 +197,7 @@ struct Artwork: Equatable {
     var comparing = false
     var exporting = false
     private(set) var sourceFolder: URL?
-    private(set) var sourceCount = 0
-    private(set) var sourceScanning = false
-    private(set) var gathering = false
-    private(set) var surpriseRevision = 0
     private(set) var importing = false
-    private(set) var sourceMessage = "Choose a folder for Surprise me."
     private(set) var trials: [Trial] = []
     private(set) var trialsFolder: URL?
     var favouriteTrials: Set<UUID> = []
@@ -210,6 +205,11 @@ struct Artwork: Equatable {
     private(set) var activeTrialID: UUID?
     var batchAspect = "Square"
     private(set) var refinement = Refinement()
+    /// Refine's panels stay as arranged while Meld runs. Choosing Layer opens the sidebar, and it
+    /// stays closed if it is closed there.
+    var tab = InspectorTab.adjust { didSet { if tab == .layer && oldValue != .layer { layersShown = true } } }
+    var inspectorShown = true
+    var layersShown = false
     private(set) var makingTrials = false
     private(set) var trialProgress = 0
     private(set) var trialMessage = ""
@@ -249,12 +249,6 @@ struct Artwork: Equatable {
     @ObservationIgnored private var trialExportJob = CancellableJob()
     private let materialsQueue = DispatchQueue(label: "Meld.materials", qos: .userInitiated)
     private let materialLoader = MaterialLoader()
-    @ObservationIgnored private var scanToken = UUID()
-    @ObservationIgnored private var scanJob = CancellableJob()
-    @ObservationIgnored private var surpriseToken = UUID()
-    @ObservationIgnored private var surpriseJob = CancellableJob()
-    @ObservationIgnored private var lastMaterials: Set<URL> = []
-    @ObservationIgnored private var lastStyle: CompositionStyle?
     @ObservationIgnored private var pendingImports = 0
     private let restoreSource: Bool
     private let defaults: UserDefaults
@@ -322,7 +316,6 @@ struct Artwork: Equatable {
             // Looking up the bookmark, or even the path, could wake a drive or ask for permission.
             if let path = defaults.string(forKey: "source.path") {
                 sourceFolder = URL(fileURLWithPath: path, isDirectory: true)
-                sourceMessage = "Subfolders and RAW files are included."
                 sourceBookmark = defaults.data(forKey: "source.bookmark")
             }
         }
@@ -344,13 +337,14 @@ struct Artwork: Equatable {
             defaults.set(bookmark, forKey: "source.bookmark")
         }
     }
-    var materialsBusy: Bool { gathering || sourceScanning || importing || readingPhotos }
+    var materialsBusy: Bool { importing || readingPhotos }
+    /// Opens the folder panel in place. The grid, its selection and work under way stay as they are.
     func chooseSourceFolder() {
         findSourceFolder()
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false; panel.prompt = "Use this folder"
-        panel.message = "Choose photos, RAW files, or textures for your previews"
+        panel.allowsMultipleSelection = false; panel.prompt = "Use Folder"
+        panel.message = "Choose a folder of photos for the next set. RAW files and subfolders are included."
         panel.directoryURL = sourceFolder
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window) { [weak self] result in
@@ -358,49 +352,18 @@ struct Artwork: Equatable {
             }
         } else if panel.runModal() == .OK, let url = panel.url { setSourceFolder(url) }
     }
-    func setSourceFolder(_ url: URL, scan: Bool = true) {
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .material
-        cancelTrials(); cancelPhotos()
-        scanJob.cancel()
-        scanToken = UUID(); sourceScanning = false
-        surpriseJob.cancel()
-        surpriseToken = UUID(); gathering = false; lastMaterials = []; lastStyle = nil
-        sourceFolder = url; sourceCount = 0; sourceBookmark = nil
+    /// Uses a folder dropped on the start screen. Returns false for anything else.
+    func dropFolder(_ urls: [URL]) -> Bool {
+        guard let folder = urls.first(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }) else { return false }
+        setSourceFolder(folder)
+        return true
+    }
+    /// The folder for the next set, and where moved photographs are looked for. It is read when a set
+    /// is made.
+    func setSourceFolder(_ url: URL) {
+        sourceFolder = url; sourceBookmark = nil
         rememberSource(url)
         if !photoProblems.isEmpty { checkPhotos() }
-        if scan { refreshSource() }
-        else { sourceMessage = "Subfolders and RAW files are included." }
-    }
-    func clearSourceFolder() {
-        cancelTrials()
-        scanJob.cancel(); surpriseJob.cancel()
-        scanToken = UUID(); surpriseToken = UUID(); sourceScanning = false; gathering = false
-        sourceFolder = nil; sourceCount = 0; sourceBookmark = nil; lastMaterials = []; sourceMessage = "Choose a folder for Surprise me."
-        if restoreSource {
-            defaults.removeObject(forKey: "source.path")
-            defaults.removeObject(forKey: "source.bookmark")
-        }
-    }
-    func refreshSource() {
-        findSourceFolder()
-        guard let folder = sourceFolder else { return }
-        scanJob.cancel(); let task = CancellableJob(); scanJob = task
-        scanToken = UUID(); let token = scanToken
-        sourceScanning = true; sourceMessage = "Looking for images…"
-        materialsQueue.async { [weak self] in
-            let result = Result { try MaterialLoader.scan(folder, cancelled: { task.cancelled }) }
-            DispatchQueue.main.async {
-                guard let self, self.scanToken == token else { return }
-                self.sourceScanning = false
-                switch result {
-                case .success(let scan):
-                    self.sourceCount = scan.urls.count
-                    self.sourceMessage = scan.urls.isEmpty ? "No image files found." : "\(scan.urls.count) image files, including RAW"
-                    if scan.unreadableFolders > 0 { self.sourceMessage += " · Some folders unavailable" }
-                case .failure: self.sourceCount = 0; self.sourceMessage = "Folder unavailable. Choose it again."
-                }
-            }
-        }
     }
     func change(_ key: String, _ body: (inout Artwork) -> Void) {
         let old = art
@@ -503,6 +466,7 @@ struct Artwork: Equatable {
                 self.pendingImports -= 1; self.importing = self.pendingImports > 0
                 if !layers.isEmpty {
                     self.change("import-\(UUID())") { $0.layers.append(contentsOf: layers) }; self.selected = layers.last?.id
+                    self.tab = .layer
                     self.status = "Added \(layers.count) image\(layers.count == 1 ? "" : "s")"
                 }
                 if !failed.isEmpty {
@@ -518,7 +482,7 @@ struct Artwork: Equatable {
         // for newly generated textures and files from cloud-backed folders.
         p.allowedContentTypes = []; p.allowsOtherFileTypes = true
         p.canChooseFiles = true; p.canChooseDirectories = false; p.allowsMultipleSelection = true
-        p.message = "Add pictures or textures to your experiment"
+        p.message = "Choose images to add as layers"
         if let window = NSApp.keyWindow {
             p.beginSheetModal(for: window) { [weak self] response in
                 if response == .OK { self?.importImages(p.urls) }
@@ -608,108 +572,24 @@ struct Artwork: Equatable {
     func newCanvas() {
         change("new") { $0 = Artwork() }; selected = nil; status = "Drop in an image, or add a pattern"
     }
-    func randomize() {
-        guard !materialsBusy else { return }
-        findSourceFolder()
-        if let folder = sourceFolder { surpriseFromFolder(folder); return }
-        change("shuffle-\(UUID())") { Self.shuffleEffects(&$0) }
-        status = "Another possibility. Undo takes you back."
-    }
-    private static func shuffleEffects(_ a: inout Artwork) {
-        a.warp = Warp()
-        switch Int.random(in: 0...3) {
-        case 0: a.warp.wave = Double.random(in: 0.17...0.4); a.warp.wavelength = Double.random(in: 1.4...4.5)
-        case 1: a.warp.twist = [-1.0, 1.0].randomElement()! * Double.random(in: 1.2...2.7); a.warp.bulge = Double.random(in: -0.2...0.35)
-        case 2: a.warp.pixel = Double.random(in: 0.35...0.9)
-        default: a.warp.wave = Double.random(in: 0.02...0.08); a.warp.contrast = Double.random(in: 0.85...1.15)
-        }
-        a.warp.saturation = Double.random(in: 0.8...1.25)
-        a.warp.centerX = Double.random(in: 0.25...0.75); a.warp.centerY = Double.random(in: 0.25...0.75)
-        for i in a.layers.indices where a.layers[i].material != .image {
-            a.layers[i].rotation = Double.random(in: -90...90)
-            a.layers[i].frequency = Double.random(in: 5...28)
-            a.layers[i].opacity = Double.random(in: 0.2...0.7)
-        }
-    }
-    private func surpriseFromFolder(_ folder: URL) {
-        surpriseJob.cancel(); let task = CancellableJob(); surpriseJob = task
-        gathering = true; surpriseToken = UUID()
-        let token = surpriseToken; let startingRevision = revision; let previous = lastMaterials
-        let style = CompositionStyle.allCases.filter { $0 != lastStyle }.randomElement()!
-        let snapshot = art
-        status = "Gathering material…"
-        materialsQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let scan = try MaterialLoader.scan(folder, cancelled: { task.cancelled })
-                let shuffled = scan.urls.shuffled()
-                // Prefer a fresh set when the library has enough choices.
-                let candidates = shuffled.filter { !previous.contains($0) } + shuffled.filter { previous.contains($0) }
-                let wanted = min(candidates.count, Int.random(in: 2...3))
-                var loaded: [LoadedMaterial] = []; var used: Set<URL> = []; var failed = 0
-                for url in candidates.prefix(32) {
-                    if task.cancelled { return }
-                    if loaded.count >= wanted { break }
-                    autoreleasepool {
-                        if let material = self.materialLoader.load(url, cancelled: { task.cancelled }) { loaded.append(material); used.insert(url) }
-                        else { failed += 1 }
-                    }
-                }
-                guard !task.cancelled else { return }
-                let composition = TrialGenerator.compose(loaded.map { PreparedMaterial($0.layer) },
-                    style: style, aspect: snapshot.aspect, seed: UInt64.random(in: 0...UInt64.max))
-                DispatchQueue.main.async {
-                    guard self.surpriseToken == token else { return }
-                    self.gathering = false; self.sourceCount = scan.urls.count
-                    self.sourceMessage = scan.urls.isEmpty ? "No image files found." : "\(scan.urls.count) image files, including RAW"
-                    guard self.revision == startingRevision else {
-                        self.status = "Canvas changed while gathering. Try Surprise me again."; return
-                    }
-                    guard !loaded.isEmpty else {
-                        self.status = "Your canvas is unchanged."
-                        self.error = scan.urls.isEmpty ? "No image files found in this folder or its subfolders. Choose another folder." : "Couldn’t open any of the sampled files. Unsupported RAWs may need JPEG or TIFF copies."
-                        return
-                    }
-                    self.lastMaterials = used
-                    self.lastStyle = style
-                    self.change("surprise-\(UUID())") { $0 = composition }
-                    self.selected = composition.layers.first(where: { $0.material == .image })?.id
-                    // Comparing should not accidentally conceal the new effects.
-                    if self.comparing { self.comparing = false; self.schedule() }
-                    self.status = "\(style.rawValue) · \(loaded.count) source image\(loaded.count == 1 ? "" : "s"). Undo takes you back."
-                    if failed > 0 { self.status += " Skipped \(failed) unreadable." }
-                    self.surpriseRevision += 1
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    guard self.surpriseToken == token else { return }
-                    self.gathering = false; self.sourceMessage = "Folder unavailable. Choose it again."
-                    self.error = "Couldn’t read your source folder. Choose it again if it moved, or reconnect its drive."
-                }
-            }
-        }
-    }
+    /// Replaces the distortion, and nothing else.
     func preset(_ name: String) {
-        let kind = StructureKind(rawValue: name.lowercased()) ?? .none, palette = palette
         change("preset-\(name)") { a in
-            a.warp = Warp(); a.structure = kind == .none ? Structure() : .starting(kind, palette: palette)
+            var warp = Warp()
+            warp.saturation = a.warp.saturation; warp.contrast = a.warp.contrast
             switch name {
-            case "Flow": a.warp.wave = 0.32; a.warp.wavelength = 3.2; a.warp.twist = 0.7
-            case "Vortex": a.warp.twist = 2.4; a.warp.bulge = 0.35
-            case "Blocks": a.warp.pixel = 0.27; a.warp.saturation = 1.3; a.warp.contrast = 1.1
+            case "Flow": warp.wave = 0.32; warp.wavelength = 3.2; warp.twist = 0.7
+            case "Vortex": warp.twist = 2.4; warp.bulge = 0.35
+            case "Blocks": warp.pixel = 0.27
             default: break
             }
+            a.warp = warp
         }
     }
     func showTrials() {
         if let id = activeTrialID { gridSelection = id }
         cancelPhotos(); storeActiveTrial(); cancelPreview(); activeTrialID = nil
         stage = trials.isEmpty && !makingTrials ? .material : .previews
-    }
-    func chooseMaterial() {
-        cancelTrials(); cancelPhotos()
-        gridSelection = nil
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .material
     }
     /// Not in Refine, where a new set could replace the preview being looked at.
     var canMakeTrials: Bool { sourceFolder != nil && stage != .refine && !materialsBusy && !makingTrials && !exportingTrials }
@@ -721,7 +601,7 @@ struct Artwork: Equatable {
         // The interface offers one useful batch size. A bound also protects programmatic calls.
         let count = min(48, max(1, count))
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
-        makingTrials = true; trialProgress = 0; trialMessage = "Gathering images…"
+        makingTrials = true; trialProgress = 0; trialMessage = "Reading photos…"
         let aspect = batchAspect
         let seed = nextSeed()
         let group = TrialGroup(id: nextGroupID, title: "Set \(setCount + 1) · \(folder.lastPathComponent) · \(aspect)")
@@ -743,7 +623,7 @@ struct Artwork: Equatable {
                                                 cancelled: { task.cancelled }) { loadedCount in
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled, !started else { return }
-                        self.trialMessage = "Gathering images · \(loadedCount) ready"
+                        self.trialMessage = "Reading photos · \(loadedCount) ready"
                     }
                 }
                 let initial = gatherer.pool(atLeast: poolSize(0))
@@ -751,8 +631,7 @@ struct Artwork: Equatable {
                 guard !initial.isEmpty else {
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled else { return }
-                        self.makingTrials = false
-                        self.sourceCount = scan.urls.count
+                        self.endTrials()
                         self.trialMessage = "No usable images found."
                         self.error = scan.urls.isEmpty ? "No images found in this folder or its subfolders. Choose another folder." : "Couldn’t open the sampled images. Unsupported RAW files may need JPEG or TIFF copies."
                     }
@@ -790,9 +669,8 @@ struct Artwork: Equatable {
                 let loadedCount = pool.count
                 DispatchQueue.main.async {
                     guard self.trialJob === task, !task.cancelled else { return }
-                    self.makingTrials = false; self.sourceCount = scan.urls.count
-                    self.sourceMessage = "\(scan.urls.count) image files, including RAW"
-                    self.trialMessage = "\(counted(produced, "preview")) · \(counted(loadedCount, "source image"))"
+                    self.endTrials()
+                    self.trialMessage = "\(counted(produced, "preview")) from \(counted(loadedCount, "photo"))"
                     if skipped > 0 { self.trialMessage += " · \(skipped) unreadable skipped" }
                     if scan.unreadableFolders > 0 { self.trialMessage += " · Some folders unavailable" }
                     if produced == 0 { self.error = "The previews couldn’t render. Your previous previews are unchanged." }
@@ -801,16 +679,28 @@ struct Artwork: Equatable {
             } catch {
                 DispatchQueue.main.async {
                     guard self.trialJob === task, !task.cancelled else { return }
-                    self.makingTrials = false; self.trialMessage = "Folder unavailable."
+                    self.endTrials(); self.trialMessage = "Folder unavailable."
                     self.error = "Couldn’t read the source folder. Choose it again or reconnect its drive."
                 }
             }
         }
     }
+    var canStop: Bool { makingTrials || exportingTrials || readingPhotos }
+    /// Stops what is under way and keeps what is finished.
+    func stop() {
+        if makingTrials { cancelTrials() }
+        if exportingTrials { cancelTrialExport() }
+        cancelPhotos()
+    }
     func cancelTrials() {
         guard makingTrials else { return }
-        trialJob.cancel(); makingTrials = false
+        trialJob.cancel(); endTrials()
         trialMessage = trialProgress > 0 ? "Stopped at \(counted(trialProgress, "preview"))" : "Generation stopped"
+    }
+    /// Without a single preview the start screen is all there is to show.
+    private func endTrials() {
+        makingTrials = false
+        if trials.isEmpty { stage = .material }
     }
     private func keepOnlyWork() {
         trials.removeAll { !favouriteTrials.contains($0.id) && !$0.adjusted }
@@ -929,7 +819,7 @@ struct Artwork: Equatable {
             if task.cancelled { return }
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
-                self.makingTrials = false
+                self.endTrials()
                 self.trialMessage = "\(counted(produced, (focus == .everything ? "" : focus.rawValue + " ") + "variation")) of \(base.title)"
                 if produced == 0 { self.error = "The variations couldn’t render. Your previews are unchanged." }
                 self.status = self.trialMessage
@@ -981,14 +871,13 @@ struct Artwork: Equatable {
             }
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
-                self.makingTrials = false
+                self.endTrials()
                 self.trialMessage = "Opened \(counted(opened, "recipe"))"
                 if differs { self.trialMessage += " · made on another version, may look slightly different" }
                 self.status = self.trialMessage
                 if !problems.isEmpty {
                     self.error = "Couldn’t open \(problems.count) of \(counted(urls.count, "recipe")).\n" + problems.prefix(3).joined(separator: "\n")
                 }
-                if self.trials.isEmpty { self.stage = .material }
             }
         }
     }
@@ -1090,7 +979,7 @@ struct Artwork: Equatable {
         activeTrialID = id; gridSelection = id; stage = .refine; revision += 1; palette = []
         selected = trial.art.layers.first(where: { $0.material == .image })?.id
         comparing = false; schedule()
-        surpriseRevision += 1; status = trial.title
+        status = trial.title
     }
     var activeTrial: Trial? { trials.first { $0.id == activeTrialID } }
     /// The open preview's title with its current, not yet stored, adjustments.
@@ -1105,10 +994,20 @@ struct Artwork: Equatable {
         default: refinement.pattern = value
         }
     }
+    var canReset: Bool { activeTrial.map { $0.original != art } == true }
     func resetActiveTrial() {
         guard let trial = activeTrial else { return }
         change("reset-preview-\(UUID())") { $0 = trial.original }
         refinement = Refinement()
+    }
+    /// Puts the selected layer back where this preview was generated with it.
+    func resetPlacement() {
+        guard let layer = current else { return }
+        let art = art, original = activeTrial?.original
+        updateLayer("reset") { l in
+            for path in [\Layer.scale, \Layer.rotation, \Layer.x, \Layer.y, \Layer.stretch, \Layer.stretchAngle] { l[keyPath: path] = art.resetValue(path, of: layer, generated: original) }
+            l.tiles = original?.layers.first { $0.id == layer.id }?.tiles ?? 1
+        }
     }
     func storeActiveTrial() {
         guard let id = activeTrialID, let i = trials.firstIndex(where: { $0.id == id }) else { return }
@@ -1130,11 +1029,18 @@ struct Artwork: Equatable {
     }
     /// The size last chosen in an export panel.
     @ObservationIgnored private(set) lazy var exportSize = (restoreSource ? ExportSize(rawValue: defaults.integer(forKey: "export.size")) : nil) ?? .standard
+    func copyPalette() { copy(palette.map(\.hex)) }
+    func copyColour(_ ink: Ink) { copy([ink.hex]) }
+    private func copy(_ colours: [String]) {
+        pasteboard.clearContents(); pasteboard.setString(colours.joined(separator: "\n"), forType: .string)
+        status = colours.count == 1 ? "Copied \(colours[0])" : "Copied \(counted(colours.count, "colour"))"
+    }
     private func rememberExportSize(_ popup: NSPopUpButton) -> ExportSize {
         exportSize = ExportSize.allCases[popup.indexOfSelectedItem]
         if restoreSource { defaults.set(exportSize.rawValue, forKey: "export.size") }
         return exportSize
     }
+    var canExportPicks: Bool { !favouriteTrials.isEmpty && !makingTrials && !exportingTrials && !materialsBusy }
     func exportTrials() {
         storeActiveTrial()
         let chosen = trials.filter { favouriteTrials.contains($0.id) }
