@@ -2,7 +2,7 @@
 
 Meld is a small native macOS app that turns a folder of photographs and textures into abstract patterns and painting references. Generate a set, refine the promising images, and export your picks as PNGs.
 
-Meld is an experimental side project next to [Louppe](https://github.com/murlexander/louppe-media-culler). It is a standalone app that works in one session at a time, with no saved projects or workspaces.
+Meld is an experimental side project next to [Louppe](https://github.com/murlexander/louppe-media-culler). It is a standalone app that works in one session at a time. It has no projects or documents, and it reopens with your last session.
 
 Future updates may bring Meld and Louppe together in a broader archive for artwork and creative material. The current app does not do this.
 
@@ -17,7 +17,11 @@ Future updates may bring Meld and Louppe together in a broader archive for artwo
 7. **Export picks** writes PNGs at 2400 or 4800 pixels on the longest side, with a contact sheet and palettes. 4800 pixels prints 41 cm wide at 300 dpi and reads the original photos again for more detail. Copy Image (⇧⌘C) or drag a preview into another app for a single 2400-pixel PNG.
 8. Each exported PNG has a recipe card beside it, a small JSON file. **Open Recipe** (⌘O) turns cards back into editable picks, as long as the original photos are unchanged. Cards include the full file paths of your photos, so delete the card before sharing a picture if that matters.
 
-A new set keeps your picks in their own rows and replaces the rest. Sessions are still temporary: export picks before closing the app. The last source folder is remembered without scanning at startup.
+A new set keeps your picks in their own rows and replaces the rest. The last source folder is remembered without scanning at startup.
+
+Meld saves the session by itself and reopens with it after you quit, or after a crash or force quit. Your picks return with their edits, numbers and rows, and so do the other previews. Meld reads the photos again when you first open, vary, copy or export a restored picture. If a photo is missing, changed or on a drive that isn't connected, the picture stays with a warning sign, and it works again once the original photo is back. **Start Fresh** in the File menu clears everything. **Bring Back Last Session** takes its place while Meld is empty and undoes it.
+
+The saved session holds small previews and the file paths of your photos, never the photos themselves. It is in `~/Library/Application Support/studio.meld.draft` and takes about 2 MB for a set of 36.
 
 The previews are the main workspace. Layer and detailed canvas controls are available under **More controls** when needed. Compare with the generated original or reset a preview. Undo and redo apply to its adjustments.
 

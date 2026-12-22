@@ -1,5 +1,47 @@
 # Verification
 
+## Version 0.8, 22 December 2026
+
+All 584 rendering and session checks passed on the optimized build. The 0.7 code passed 472. The new checks cover session recovery. Each code commit was built and passed the self-test on its own. Source photos were only read, as copies.
+
+**Alex's own session.** The self-test, both benchmarks and the snapshots ran in a sandbox that kills Meld if it opens the real session folder or its preferences file, and refuses its preferences. All finished. As a control, a process that opened the real session folder in the same sandbox was killed. The self-test starts one launch and its control in a sandbox of their own, which guards the test photos instead. After all runs the real session folder still did not exist and the preferences file was unchanged.
+
+**Killed and quit.** Separate Meld processes are killed at four steps of a save (after one thumbnail, after all thumbnails, after the new file and after the rename) and at 12 random moments. The next launch always finds a complete session, either the old or the new one. Quitting during generation or export keeps the picks and the previews made so far.
+
+**Damage.** Broken, half-written, empty and newer session files are copied aside byte for byte, and Meld starts empty with one message. With one damaged picture, the others return. 150 sessions with random damage loaded or were refused without a crash.
+
+**Missing photos.** Moved, changed and unplugged photos leave the picture in place with a message that names the photo and the reason. The picture works again when the photo is back. An export writes the other picks and names the ones it left out. The unplugged drive is a path under `/Volumes` that doesn't exist, and the check posts the system's drive notification itself. No real drive was unplugged.
+
+**Tests that can fail.** 29 parts of the feature were broken one at a time in a copy of the code, and the session checks failed for each. Two were missed at first, a picture that can't be decoded and a wrong preview counter, and have checks now. The changed-photo check exists before and after decoding, so both had to be removed to make a check fail.
+
+**Unchanged output.** The 0.7 and 0.8 builds rendered the same seeds from a folder of Fuji JPEG and RAW files and a folder of JPEG files: every style at 480 and 2400 pixels, default and focused variations, a set of 36, and exports at 2400 and 4800 pixels with cards and contact sheets. All 514 results per folder were identical in three runs each. In an earlier run 0.7 differed from its own later runs in 2 and 4 of the 2400-pixel renders. 0.8 matched the later runs every time. Eight picks restored in another process, one of them edited, exported byte-identical PNGs at both sizes.
+
+**Size and speed.** Measured on the same two folders.
+
+| Saved session | On disk | Settings | Restored in | One change saved in |
+| --- | ---: | ---: | ---: | ---: |
+| 36 previews | 2.1 to 2.4 MB | 96 KB | 27 to 62 ms | 4 ms |
+| 200 picks and 4 other previews | 15.4 to 15.7 MB | 556 KB | 82 to 137 ms | 17 to 24 ms |
+
+Start Fresh keeps one earlier session, which can double this.
+
+The time from creating the session to the first laid out window, offscreen, median of three runs: 31 ms in 0.7, 33 ms in 0.8 with nothing saved, 132 ms with 36 previews and 163 ms with 204. Opening a restored preview for the first time reads its photos, which took 332 to 584 ms with RAW files and 106 to 147 ms with JPEG files. After that it took about 40 ms.
+
+`Meld --benchmark`, 0.7 and 0.8 run in turn, median of three rounds. Other work was running on the Mac, and single rounds of the same build differed by up to about 60%, so the differences are noise.
+
+| Operation | Fuji 0.7 | Fuji 0.8 | JPEG 0.7 | JPEG 0.8 |
+| --- | ---: | ---: | ---: | ---: |
+| First preview | 1155 ms | 1419 ms | 155 ms | 141 ms |
+| All 36 previews | 2911 ms | 3114 ms | 585 ms | 519 ms |
+| Open a preview | 41 ms | 43 ms | 73 ms | 53 ms |
+| Export one picture | 211 ms | 228 ms | 147 ms | 128 ms |
+| Export 6 picks and contact sheet | 657 ms | 762 ms | 679 ms | 590 ms |
+| 12 variations | 57 ms | 56 ms | 52 ms | 52 ms |
+| Export 6 picks at 4800 pixels | 9391 ms | 9844 ms | 3956 ms | 3675 ms |
+| Peak memory footprint | 3619 MB | 3444 MB | 2080 MB | 2074 MB |
+
+The interface was checked with `--ui-snapshot` in light and dark: the restored grid, a missing photo and its message, a second copy of Meld, and the start screen after Start Fresh. The File menu item can't be captured offscreen. A live window, the real menu, quitting from the Dock, and unplugging a real drive were not checked. On a memory card formatted as FAT, a time zone change can shift file dates, and Meld would then say the photos have changed.
+
 ## Version 0.7, 22 December 2026
 
 All 472 rendering and session checks passed on the optimized build. The 0.6 code passed 341. The new checks cover recipe cards, 4800-pixel exports, focused variations, the three new styles, and the fixes from two reviews (below). Each code commit was built and passed the self-test on its own. Source files were only read.

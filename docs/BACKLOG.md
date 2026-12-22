@@ -2,6 +2,12 @@
 
 Meld turns a folder of photographs and textures into many abstract images, then helps narrow them to a few painting references. Meld is a personal tool for Alex; there are no plans to distribute it. The core loop is generate, cull, vary, refine and export. Each direction below should make that loop faster or its results more useful to a painter.
 
+## 0.8, December 2026
+
+- Session recovery: Meld saves the session by itself and reopens with it after quitting, a crash or a force quit. There are no documents and no prompts.
+- Restored pictures read their photographs when they are first used. A picture whose photograph is missing or changed stays, says why, and works again once the photograph is back.
+- Start Fresh clears the session, and Bring Back Last Session undoes it.
+
 ## 0.7, December 2026
 
 - Recipe cards: each exported PNG has a JSON file beside it, and Open Recipe turns cards back into editable picks.
@@ -21,7 +27,6 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 
 ## Decisions for Alex
 
-- **Session recovery.** Meld is export-only by design, with no save prompt. Automatic recovery of the last session, with no documents and no prompt, would remove the main remaining way to lose picks. Worth doing?
 - **Louppe bridge.** Use Louppe's Yes items as Meld material, and send Meld exports back into the Louppe archive. This is the "broader archive" direction in the README; it needs a shared file convention before code.
 - **Original photographs for 2400-pixel exports.** A 2400-pixel export uses the working copies, at a median of 0.27 photograph pixels per exported pixel. Reading 40-megapixel originals again would raise that to 0.87, about three times the detail. It would also take about a second per picture instead of 0.1, need the photographs to still be in place, and make exports sharper than the 100% view. Worth it?
 
