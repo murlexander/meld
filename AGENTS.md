@@ -36,7 +36,7 @@ zsh build.sh   # builds and signs Meld.app in this folder
 ./Meld.app/Contents/MacOS/Meld --self-test /private/tmp/meld-checks   # about 1.5 minutes
 ```
 
-- The output folder of the self-test must be under `/private/tmp`. It needs the graphics system, so run it from a normal terminal, and never two at once.
+- The output folder of the self-test must be under `/private/tmp` and new each time, because files from an earlier run make a check fail. The test needs the graphics system, so run it from a normal terminal, and never two at once.
 - To look at the interface without a window, use `--ui-snapshot`. For timing, use `--benchmark` and `--ui-benchmark`. All are described in `docs/DEVELOPMENT.md`.
 - Don't install a build over the owner's app unless asked.
 - Tests give `SessionStore` a folder of their own. Only the normal launch uses `SessionStore.standard`.
