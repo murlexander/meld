@@ -2,6 +2,14 @@
 
 Meld turns a folder of photographs and textures into many abstract images, then helps narrow them to a few painting references. Meld is a personal tool for Alex; there are no plans to distribute it. The core loop is generate, cull, vary, refine and export. Each direction below should make that loop faster or its results more useful to a painter.
 
+## 0.9, December 2026
+
+- The interface is simpler: one bar for messages, an inspector with the tabs Adjust, Canvas and Layer, the choice between all previews and picks in the toolbar, and menus with the same words as the buttons.
+- A new set keeps adjusted previews as well as picks. Start Fresh never replaces an older session that has either.
+- An export says when it can't run, and exports the picture that was open when its panel was opened.
+- VoiceOver and agents can use the whole window: controls have names, fixed identifiers and actions.
+- A command line for agents makes, varies, adjusts and renders pictures without opening the app (`meld help`, [AGENTS.md](../AGENTS.md)).
+
 ## 0.8, December 2026
 
 - Session recovery: Meld saves the session by itself and reopens with it after quitting, a crash or a force quit. There are no documents and no prompts.
