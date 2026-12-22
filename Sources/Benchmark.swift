@@ -77,6 +77,29 @@ enum Benchmark {
             print("run \(run): first \(ms(first)) · 36 previews \(ms(all)) · open \(ms(open)) · export 1 \(ms(exportOne)) · export 6 \(ms(export)) · 12 variations \(ms(vary)) · export 6 at 4800 \(ms(large.last!))"
                   + " · peak after set \(mb(afterSet.peak)), after exports \(mb(afterExport.peak)), after 4800 \(mb(footprint().peak)), now \(mb(footprint().now))")
         }
+        // What session recovery writes and reads, in a folder of its own.
+        let recovery = Studio(restoreSource: false, starter: false, session: SessionStore(output.appendingPathComponent("session")))
+        var seeds = RecipeRandom(seed: 1)
+        recovery.nextSeed = { seeds.next() }
+        recovery.setSourceFolder(folder, scan: false); recovery.makeTrials(); wait { !recovery.makingTrials }
+        recovery.saveNow()
+        func reportSession(_ name: String) {
+            let home = output.appendingPathComponent("copy-\(name)"), pictures = home.appendingPathComponent("Session/Thumbnails").path
+            try? FileManager.default.copyItem(at: output.appendingPathComponent("session"), to: home)
+            func size(_ path: String) -> Double { Double((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0) / 1000 }
+            let settings = size(home.appendingPathComponent("Session/session.json").path)
+            let thumbnails = ((try? FileManager.default.contentsOfDirectory(atPath: pictures)) ?? []).map { size("\(pictures)/\($0)") }.reduce(0, +)
+            let start = Date(), restored = Studio(restoreSource: false, starter: false, session: SessionStore(home)), loading = Date().timeIntervalSince(start)
+            restored.toggleFavourite(restored.trials[0].id)
+            let saving = Date(); restored.saveNow()
+            print(String(format: "session with %@: %.0f KB on disk (settings %.0f KB, thumbnails %.0f KB) · restored in %@ · one change saved in %@",
+                         name, settings + thumbnails, settings, thumbnails, ms(loading), ms(Date().timeIntervalSince(saving))))
+        }
+        reportSession("36 previews")
+        // Fourteen rows of variations and two hundred picks.
+        while recovery.trials.count < 200 { recovery.makeVariations(of: recovery.trials[recovery.trials.count % 36].id); wait { !recovery.makingTrials } }
+        for trial in recovery.trials.suffix(200) { recovery.toggleFavourite(trial.id) }
+        recovery.saveNow(); reportSession("200 picks and \(recovery.trials.count - 200) other previews")
         func median(_ v: [TimeInterval]) -> String { ms(v.sorted()[v.count / 2]) }
         print("median: first \(median(firsts)) · 36 previews \(median(alls)) · open \(median(opens)) · export 1 \(median(single)) · export 6 \(median(exports)) · 12 variations \(median(varies)) · export 6 at 4800 \(median(large))")
         print("peak footprint: \(mb(footprint().peak))")

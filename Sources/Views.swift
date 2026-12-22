@@ -66,6 +66,7 @@ struct RefinementView: View {
         }
         .onChange(of: studio.surpriseRevision) { _, _ in activePanel = .adjust }
         .onChange(of: studio.status) { _, message in statusHint = message }
+        .onChange(of: studio.sessionProblem, initial: true) { _, problem in if let problem { statusHint = problem } }
         .task(id: statusHint) {
             guard statusHint != nil else { return }
             do { try await Task.sleep(for: .seconds(4)); statusHint = nil }
@@ -254,7 +255,7 @@ struct RefinementView: View {
             if studio.materialsBusy || studio.rendering || studio.exporting || studio.comparing || statusHint != nil {
                 HStack(spacing: 6) {
                     if studio.materialsBusy || studio.rendering || studio.exporting { ProgressView().controlSize(.mini) }
-                    Text(studio.comparing ? "Original preview" : studio.gathering ? "Mixing…" : studio.importing ? "Adding images…" : studio.exporting ? "Exporting…" : studio.sourceScanning ? "Looking for images…" : studio.rendering ? "Updating…" : statusHint ?? "")
+                    Text(studio.comparing ? "Original preview" : studio.gathering ? "Mixing…" : studio.importing ? "Adding images…" : studio.readingPhotos ? "Reading photos…" : studio.exporting ? "Exporting…" : studio.sourceScanning ? "Looking for images…" : studio.rendering ? "Updating…" : statusHint ?? "")
                 }.font(.caption).lineLimit(2).padding(.horizontal, 10).padding(.vertical, 6)
                     .background(.regularMaterial, in: Capsule()).padding(8).padding(.bottom, 48).allowsHitTesting(false)
             }

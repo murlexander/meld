@@ -15,8 +15,8 @@ struct Trial: Identifiable {
     /// The set or variation group this preview belongs to.
     var group = 0
     /// The style it was generated in.
-    private let generated: CompositionStyle
-    let original: Artwork
+    let generated: CompositionStyle
+    private(set) var original: Artwork
     var art: Artwork
     var thumbnail: CGImage
     var refinement = Refinement()
@@ -37,10 +37,13 @@ struct Trial: Identifiable {
     init(number: Int, style: CompositionStyle, art: Artwork, thumbnail: CGImage) {
         self.number = number; self.generated = style; self.original = art; self.art = art; self.thumbnail = thumbnail
     }
+    /// Photographs of a restored preview that have not been read yet (see `PhotoReader`).
+    var waiting: Set<SourceOrigin> { art.waiting.union(original.waiting) }
+    mutating func fill(_ images: [SourceOrigin: SourceImage]) { art.fill(images); original.fill(images) }
 }
 
 /// A row of previews in the grid: one generated set, or variations of one preview.
-struct TrialGroup: Identifiable, Equatable {
+struct TrialGroup: Identifiable, Equatable, Codable {
     let id: Int
     let title: String
 }
@@ -105,6 +108,13 @@ struct Refinement: Equatable {
     }
     /// The Stretch control's range; Distortion above 100% may reach it.
     static let maximumStretch = 4.5
+}
+
+extension Refinement: Codable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        distortion = try c.value(.distortion, 1); pattern = try c.value(.pattern, 1); colour = try c.value(.colour, 1)
+    }
 }
 
 enum SessionStage { case material, previews, refine }

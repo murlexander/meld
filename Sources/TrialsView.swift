@@ -30,8 +30,11 @@ struct MaterialView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }.frame(width: 360)
             if studio.sourceScanning { ProgressView().controlSize(.small) }
+            if let problem = studio.sessionProblem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
             if !studio.trials.isEmpty {
                 Button("Back to previews") { studio.showTrials() }.buttonStyle(.plain).foregroundStyle(.secondary)
+            } else if studio.canBringBack {
+                Button("Bring back previous session") { studio.bringBackSession() }.buttonStyle(.plain).foregroundStyle(.secondary)
             }
             Spacer()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,7 +103,9 @@ struct TrialsView: View {
             .onAppear { gridFocused = true }
             Divider()
             HStack {
-                Text("New sets keep your picks. Export them before closing Meld.")
+                if let problem = studio.sessionProblem {
+                    Label("\(problem) Export your picks before closing.", systemImage: "exclamationmark.triangle").help(problem)
+                } else { Text("New sets keep your picks. Meld reopens with this session.") }
                 Spacer()
                 Text("Double-click to refine · F to pick, D to unpick · V for variations · ⌘+ ⌘− to resize")
             }.font(.caption).foregroundStyle(.secondary).padding(10)
@@ -140,7 +145,7 @@ struct TrialsView: View {
                             ForEach(items) { trial in
                                 TrialCell(studio: studio, trial: trial, adjusted: trial.adjusted, selected: studio.gridSelection == trial.id,
                                           picked: studio.favouriteTrials.contains(trial.id), width: cellWidth, busy: busy,
-                                          varyDisabled: varyDisabled, copying: studio.copying, focus: { gridFocused = true })
+                                          varyDisabled: varyDisabled, copying: studio.copying, problem: studio.problem(with: trial), focus: { gridFocused = true })
                                     .equatable().id(trial.id)
                             }
                         }
@@ -167,22 +172,30 @@ private struct TrialCell: View, Equatable {
     let busy: Bool
     let varyDisabled: Bool
     let copying: Bool
+    let problem: String?
     let focus: () -> Void
     static func == (a: Self, b: Self) -> Bool {
         a.studio === b.studio && a.trial.id == b.trial.id && a.trial.thumbnail === b.trial.thumbnail && a.trial.title == b.trial.title
             && a.adjusted == b.adjusted && a.selected == b.selected && a.picked == b.picked && a.width == b.width
-            && a.busy == b.busy && a.varyDisabled == b.varyDisabled && a.copying == b.copying
+            && a.busy == b.busy && a.varyDisabled == b.varyDisabled && a.copying == b.copying && a.problem == b.problem
     }
     var body: some View {
         VStack(spacing: 8) {
             Image(decorative: trial.thumbnail, scale: 1).resizable().scaledToFit()
                 .frame(maxWidth: .infinity).frame(height: width - 12)
                 .background(Color(nsColor: .controlBackgroundColor))
+                .overlay(alignment: .topTrailing) {
+                    if problem != nil {
+                        Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).padding(5)
+                            .background(.regularMaterial, in: Circle()).padding(6)
+                    }
+                }
                 .contentShape(Rectangle())
+                .help(problem ?? "")
                 .onTapGesture(count: 2) { guard !studio.makingTrials else { return }; studio.openTrial(trial.id) }
                 .simultaneousGesture(TapGesture().onEnded { studio.gridSelection = trial.id; focus() })
                 .onDrag { studio.dragProvider(for: trial.id) }
-                .accessibilityLabel("Preview \(trial.title)").accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+                .accessibilityLabel("Preview \(trial.title)").accessibilityValue(problem ?? "").accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
                 .accessibilityAction { studio.openTrial(trial.id) }
             HStack(spacing: 5) {
                 Text(trial.title).font(.caption).foregroundStyle(selected ? .primary : .secondary)
@@ -274,8 +287,8 @@ private struct TrialsToolbar: View, Equatable {
                 Text("\(counted(studio.visibleTrials.count, "preview")) · \(counted(studio.favouriteTrials.count, "pick"))")
                     .monospacedDigit()
                 HStack(spacing: 6) {
-                    if studio.makingTrials || studio.exportingTrials { ProgressView().controlSize(.mini) }
-                    Text(studio.exportingTrials
+                    if studio.makingTrials || studio.exportingTrials || studio.readingPhotos { ProgressView().controlSize(.mini) }
+                    Text(studio.readingPhotos ? "Reading photos…" : studio.exportingTrials
                          ? "Exporting \(studio.trialExportProgress) of \(studio.trialExportTotal)…"
                          : studio.trialMessage)
                 }

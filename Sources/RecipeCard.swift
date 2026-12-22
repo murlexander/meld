@@ -23,16 +23,50 @@ struct RecipeCard: Codable {
         /// Decoding at another size gives slightly different pixels.
         var workingMaximum: Int
         var development: SourceOrigin.Development
+        /// Only in saved sessions, which recognise a photograph by its size and date.
+        var modified: Double?
+
+        init(_ origin: SourceOrigin, sha256: String? = nil, modified: Double? = nil) {
+            path = origin.path; bytes = origin.bytes; self.sha256 = sha256; width = origin.nativeWidth; height = origin.nativeHeight
+            workingMaximum = origin.workingMaximum; development = origin.development; self.modified = modified
+        }
+        var usable: Bool { bytes >= 0 && [width, height].allSatisfy((1...1_000_000).contains) && (1...4000).contains(workingMaximum) }
     }
     struct PlacedLayer: Codable {
         /// Index into `sources`. Layers sharing one photograph share one decoded image again.
         var source: Int?
+        /// Only in saved sessions, where the generated and the adjusted picture share their layers.
+        var id: UUID?
         var settings: Layer
     }
     struct Art: Codable {
         var aspect: String, background: Ink, warp: Warp, effects: Effects, layers: [PlacedLayer]
         /// Missing from cards written before structures existed.
         var structure: Structure?
+
+        /// Adds the photographs of `art` that `origins` doesn't have yet.
+        init(_ art: Artwork, origins: inout [SourceOrigin], identified: Bool = false) {
+            layers = art.layers.map { layer in
+                let id = identified ? layer.id : nil
+                guard let origin = layer.origin else { return PlacedLayer(id: id, settings: layer) }
+                if !origins.contains(origin) { origins.append(origin) }
+                return PlacedLayer(source: origins.firstIndex(of: origin), id: id, settings: layer)
+            }
+            aspect = art.aspect; background = art.background; warp = art.warp; effects = art.effects; structure = art.structure
+        }
+        /// The picture again. `photo` gives each image layer its photograph.
+        func artwork(_ photo: (PlacedLayer, inout Layer) throws -> Void) rethrows -> Artwork {
+            var art = Artwork()
+            art.aspect = aspect; art.background = background; art.warp = warp; art.effects = effects
+            art.structure = structure ?? Structure()
+            art.layers = try layers.map { placed in
+                var layer = placed.settings
+                if let id = placed.id { layer.id = id }
+                if layer.material == .image { try photo(placed, &layer) }
+                return layer
+            }
+            return art
+        }
     }
 
     var format = currentFormat
@@ -52,19 +86,9 @@ struct RecipeCard: Codable {
 
     init(_ trial: Trial, output: Output, hashes: SourceHashes) {
         title = trial.title; style = trial.style; self.output = output
-        let art = trial.art
         var origins: [SourceOrigin] = []
-        let layers = art.layers.map { layer -> PlacedLayer in
-            guard let origin = layer.image?.origin else { return PlacedLayer(settings: layer) }
-            if !origins.contains(origin) { origins.append(origin) }
-            return PlacedLayer(source: origins.firstIndex(of: origin), settings: layer)
-        }
-        self.art = Art(aspect: art.aspect, background: art.background, warp: art.warp, effects: art.effects, layers: layers,
-                       structure: art.structure)
-        sources = origins.map {
-            Source(path: $0.path, bytes: $0.bytes, sha256: hashes[$0], width: $0.nativeWidth, height: $0.nativeHeight,
-                   workingMaximum: $0.workingMaximum, development: $0.development)
-        }
+        art = Art(trial.art, origins: &origins)
+        sources = origins.map { Source($0, sha256: hashes[$0]) }
     }
 
     /// Whether every photograph was verified at export, so the card can be opened again.
@@ -109,20 +133,23 @@ struct RecipeCard: Codable {
     /// hang a render. The ranges are wider than the sliders, because Distortion multiplies a recipe
     /// that may itself be a reopened, already distorted one.
     var usable: Bool {
+        sources.count <= Self.maximumLayers && sources.allSatisfy(\.usable) && art.usable
+            && [Double(output.width), Double(output.height)].allSatisfy((1...100_000).contains) && (0...1).contains(output.detail ?? 1)
+    }
+}
+extension RecipeCard.Art {
+    var usable: Bool {
         func all(_ range: ClosedRange<Double>, _ values: Double...) -> Bool { values.allSatisfy(range.contains) }
         // Colour pickers can return values slightly outside 0...1.
         func inks(_ inks: [Ink]) -> Bool { inks.count <= 16 && inks.allSatisfy { all(-1...2, $0.r, $0.g, $0.b) } }
-        let w = art.warp, e = art.effects, s = art.structure ?? Structure()
-        return art.layers.count <= Self.maximumLayers && sources.count <= Self.maximumLayers
-            && all(1...100_000, Double(output.width), Double(output.height)) && all(0...1, output.detail ?? 1)
-            && sources.allSatisfy { $0.bytes >= 0 && all(1...1_000_000, Double($0.width), Double($0.height)) && (1...4000).contains($0.workingMaximum) }
-            && inks([art.background])
+        let w = warp, e = effects, s = structure ?? Structure()
+        return layers.count <= RecipeCard.maximumLayers && inks([background])
             && all(0...20, w.wave) && all(0.1...50, w.wavelength) && all(-100...100, w.twist) && all(-1...1, w.bulge) && all(0...1, w.pixel, w.centerX, w.centerY)
             && all(0...4, w.saturation, w.contrast)
             && all(0...1, e.splitX, e.splitY, e.colourMix, e.blurAmount, e.blurMix, e.grain) && all(-360...360, e.hue, e.blurAngle)
             && (1...16).contains(e.levels) && inks(e.colours)
             && all(0...1, s.cell, s.amount, s.reach, s.squeeze) && all(0...20, s.waves) && all(-360...360, s.angle) && inks(s.inks)
-            && art.layers.allSatisfy { placed in
+            && layers.allSatisfy { placed in
                 let l = placed.settings
                 // A long panorama may be placed many canvas widths off centre.
                 return all(0...1, l.opacity, l.maskSoftness) && all(0.01...20, l.scale) && all(-1000...1000, l.x, l.y) && all(1...10, l.stretch)
@@ -172,17 +199,10 @@ final class RecipeReader {
 
     func artwork(_ card: RecipeCard) throws -> Artwork {
         let materials = try card.sources.map(material)
-        var art = Artwork()
-        art.aspect = card.art.aspect; art.background = card.art.background; art.warp = card.art.warp; art.effects = card.art.effects
-        art.structure = card.art.structure ?? Structure()
-        art.layers = try card.art.layers.map { placed in
-            var layer = placed.settings
-            guard layer.material == .image else { return layer }
+        return try card.art.artwork { placed, layer in
             guard let index = placed.source, materials.indices.contains(index) else { throw RecipeCard.Problem.source(layer.name) }
             layer.image = materials[index].layer.image; layer.sourcePath = materials[index].layer.sourcePath
-            return layer
         }
-        return art
     }
     private func material(_ source: RecipeCard.Source) throws -> LoadedMaterial {
         let recorded = URL(fileURLWithPath: source.path), problem = RecipeCard.Problem.source(recorded.lastPathComponent)

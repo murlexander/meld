@@ -36,17 +36,68 @@ enum UISnapshot {
         window.contentView = host
         window.setFrame(CGRect(x: -30000, y: -30000, width: 1280, height: 820), display: false)
         window.orderBack(nil)
+        let regularFrame = window.frame
         func snap(_ name: String, appearance: NSAppearance.Name = .aqua, settle: TimeInterval = 0.6) {
             window.appearance = NSAppearance(named: appearance)
             pump(settle)
             capture(window.contentView!.superview ?? window.contentView!, name)
         }
-        func capture(_ view: NSView, _ name: String) {
+        func capture(_ view: NSView, _ name: String, opaque: Bool = false) {
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: rep)
+            if opaque {
+                NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                view.effectiveAppearance.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.setFill(); view.bounds.fill(using: .destinationOver) }
+                NSGraphicsContext.restoreGraphicsState()
+            }
             let url = output.appendingPathComponent("\(name).png")
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
             print("wrote \(url.path)")
+        }
+        /// Session recovery, with a session folder of its own. The photo paths are changed in the saved
+        /// file to a drive that isn't connected, so no photograph is moved.
+        func sessions() {
+            let home = output.appendingPathComponent("session-\(UUID().uuidString.prefix(6))", isDirectory: true), file = home.appendingPathComponent("Session/session.json")
+            func open() -> (Studio, SessionStore) {
+                let store = SessionStore(home), studio = Studio(restoreSource: false, starter: false, session: store)
+                let host = NSHostingView(rootView: StudioView(studio: studio).tint(.teal))
+                host.sceneBridgingOptions = [.toolbars, .title]
+                window.toolbar = nil // A new launch has no toolbar left from the last one.
+                window.contentView = host; window.setFrame(regularFrame, display: false)
+                return (studio, store)
+            }
+            func both(_ name: String) { snap(name); snap("\(name)-dark", appearance: .darkAqua) }
+            var (studio, store) = open()
+            studio.nextSeed = { seeds.next() }
+            studio.setSourceFolder(source, scan: false)
+            studio.makeTrials(); wait { !studio.makingTrials }
+            for i in [1, 4, 9] { studio.toggleFavourite(studio.trials[i].id) }
+            studio.makeTrials(); wait { !studio.makingTrials }
+            for i in [0, 2] { studio.toggleFavourite(studio.orderedTrials[i].id) }
+            studio.openTrial(studio.orderedTrials[2].id); studio.setRefinement("distortion", value: 1.4)
+            studio.saveNow(); store.release()
+            (studio, store) = open(); both("10-restored")
+            let (second, copy) = open(); both("11-second-copy-start")
+            second.setSourceFolder(source, scan: false); second.makeTrials(count: 12); wait { !second.makingTrials }
+            both("11-second-copy")
+            second.openTrial(second.trials[0].id); wait { !second.rendering }; both("11-second-copy-refine"); copy.release()
+            store.release()
+            // One photograph of the first pick is on an unplugged drive.
+            let photo = studio.orderedTrials[0].art.layers.compactMap(\.sourcePath)[0], away = "/Volumes/Travel SSD/2026/\((photo as NSString).lastPathComponent)"
+            if let text = try? String(contentsOf: file, encoding: .utf8) { try? text.replacingOccurrences(of: "\"\(photo)\"", with: "\"\(away)\"").write(to: file, atomically: true, encoding: .utf8) }
+            (studio, store) = open(); pump(0.3)
+            studio.openTrial(studio.orderedTrials[0].id); wait { studio.error != nil }
+            pump(1)
+            for (name, appearance) in [("12-missing-photo-message", NSAppearance.Name.aqua), ("12-missing-photo-message-dark", .darkAqua)] {
+                guard let sheet = window.attachedSheet, let view = sheet.contentView else { print("no message window"); break }
+                window.appearance = NSAppearance(named: appearance); sheet.appearance = window.appearance; pump(0.6)
+                capture(view.superview ?? view, name, opaque: true)
+            }
+            studio.error = nil; pump(0.6)
+            both("12-missing-photo")
+            studio.startFresh(); both("13-start-fresh")
+            store.release()
+            try? FileManager.default.removeItem(at: home)
         }
         snap("1-material")
         studio.makeTrials()
@@ -66,7 +117,6 @@ enum UISnapshot {
         studio.gridSelection = studio.orderedTrials[0].id
         snap("3-colour-variations")
         snap("3-colour-variations-dark", appearance: .darkAqua)
-        let regularFrame = window.frame
         window.setContentSize(CGSize(width: 1050, height: 700))
         snap("3a-minimum")
         snap("3a-minimum-dark", appearance: .darkAqua)
@@ -115,6 +165,7 @@ enum UISnapshot {
         window.setFrame(regularFrame, display: false)
         studio.chooseMaterial()
         snap("8-back-to-material")
+        sessions()
         window.close()
         exit(0)
     }
