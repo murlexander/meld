@@ -1,5 +1,40 @@
 # Verification
 
+## Version 0.7, 22 December 2026
+
+All 409 rendering and session checks passed on the optimized build. The 0.6 code passed 341. The new checks cover recipe cards, 4800-pixel exports, focused variations and the three new styles. Each feature commit was built and passed the self-test on its own. Source files were only read.
+
+**Unchanged output.** A build of the 0.6 code (ac12cbc) and the 0.7 build rendered the same seeds from both photo folders: the five core styles at 480 and 2400 pixels, and default variations. All 585 images from each folder were byte-identical and every recipe matched. Only the style mix of a set of 36 differs, because Halftone, Slits and Mosaic take two places each.
+
+**4800-pixel exports.** No style left transparent or background pixels. An export differs from its preview by 0.2 to 5.8 of 255 on average, and fine lines have 2.5 times the contrast of an enlarged 2400-pixel export. Pictures reopened from their recipe cards exported with no difference. Renders above 2400 pixels need a 1024 MB Core Image memory target: smaller targets made some renders fail, and none of 700 failed at this one.
+
+**New styles.** The table gives average differences out of 255. The self-test requires at least 8 from every other style and 2.5 from the same picture without the structure. Mosaic keeps the average colour of each area, so its second figure is low.
+
+| Style | From the nearest other style | From the same picture without it | 480 against 2400 pixels |
+| --- | ---: | ---: | ---: |
+| Halftone | 42.1 | 40.8 | 5.7 |
+| Slits | 22.7 | 15.2 | 0.8 |
+| Mosaic | 21.2 | 3.0 | 0.6 |
+
+**Focused variations.** The closest two pictures in a row differ by 5.9 for composition, 4.0 for colour and 1.5 for pattern. The self-test requires 3.0, 1.5 and 1.0.
+
+`Meld --benchmark` on the same Mac, 0.6 and 0.7 builds run in turn. Each figure is the median of three rounds of three runs. Other work was running, and each run samples photos at random.
+
+| Operation | Fuji 0.6 | Fuji 0.7 | Canada 0.6 | Canada 0.7 |
+| --- | ---: | ---: | ---: | ---: |
+| First preview | 350 ms | 337 ms | 135 ms | 131 ms |
+| All 36 previews | 1597 ms | 1318 ms | 453 ms | 438 ms |
+| Open a preview | 36 ms | 29 ms | 29 ms | 22 ms |
+| Export one picture | 81 ms | 134 ms | 89 ms | 91 ms |
+| Export 6 picks and contact sheet | 414 ms | 417 ms | 406 ms | 374 ms |
+| 12 variations | 39 ms | 36 ms | 37 ms | 35 ms |
+| Export 6 picks at 4800 pixels | none | 6358 ms | none | 2434 ms |
+| Peak memory footprint | 1385 MB | 3284 MB | 944 MB | 2115 MB |
+
+The two sets of 36 contain different styles, so their times don't compare the same work. Exporting one Fuji picture takes about 50 ms longer because Meld hashes each source photo for the recipe card. The higher peak comes from the 4800-pixel exports in the 0.7 benchmark. The highest peak in any benchmark was 3346 MB.
+
+The interface was checked with `--ui-snapshot`: the Variations menu button, the smallest window, colour variations, the export size menu, refinement and the structure controls, with dark versions of most. Some inspector labels are black in the dark snapshots, including labels that 0.7 didn't change. This may come from switching appearance offscreen, and it was not checked in a live window. Live pointer and menu interaction, the save panels, Liquid Glass and reopening a card on another Mac were not checked.
+
 ## Version 0.6, 30 October 2026
 
 298 rendering and session checks passed on the merged optimized build: the 224 earlier checks, 20 for the concurrent pipeline (below) and 54 for the 0.6 workflow. Product checks cover kept picks across sets and unique numbering, grid order, keyboard selection across rows and clamped columns, F/D picks, hidden-selection recovery, previous/next in refinement (including with Picks shown and after unpicking the open preview), thumbnail sizes without touching saved preferences, Values and Notan studies that never change the artwork, palette extraction and hex values, variations (12 distinct, same recipe and shape, from refined adjustments, reproducible by seed, made with the source folder disconnected, cancellable), unique export names across rows, Copy Image on a private pasteboard, and drag-out files at 2400 pixels.
