@@ -46,6 +46,8 @@ struct TrialsView: View {
     var studio: Studio
     @TrialState private var columns = 4
     @FocusState private var gridFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let top = "top"
     private var cellWidth: CGFloat { studio.thumbnailSize }
     private let spacing: CGFloat = 18, margin: CGFloat = 24
     var body: some View {
@@ -55,7 +57,7 @@ struct TrialsView: View {
                     ScrollView {
                         if studio.visibleTrials.isEmpty { emptyState } else {
                             // Measure inside the scroll view so a visible scroller is excluded.
-                            grid.background { GeometryReader { content in
+                            grid.id(Self.top).background { GeometryReader { content in
                                 Color.clear
                                     .onAppear { columns = columnCount(content.size.width) }
                                     .onChange(of: content.size.width) { _, width in columns = columnCount(width) }
@@ -65,7 +67,11 @@ struct TrialsView: View {
                     }
                     .onChange(of: studio.gridSelection) { _, id in
                         guard let id else { return }
-                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                        // The first preview brings the heading of its row into view. New rows start there.
+                        let first = id == studio.visibleTrials.first?.id
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                            if first { proxy.scrollTo(Self.top, anchor: .top) } else { proxy.scrollTo(id) }
+                        }
                     }
                     .task {
                         // Wait for the first layout so the selected row exists before scrolling.
@@ -111,7 +117,6 @@ struct TrialsView: View {
             }.font(.caption).foregroundStyle(.secondary).padding(10)
         }.background(Color(nsColor: .windowBackgroundColor)).navigationTitle("")
             .background { TrialsToolbar(studio: studio).equatable() }
-            .onChange(of: studio.groups.first?.id) { _, _ in if studio.makingTrials { studio.picksOnly = false } }
     }
 
     private var emptyState: some View {

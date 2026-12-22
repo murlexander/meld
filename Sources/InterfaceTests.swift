@@ -1,0 +1,106 @@
+import AppKit
+
+/// Checks for what the interface does with work: kept previews, the selection, Original, the panels
+/// and the messages.
+@MainActor
+enum InterfaceTests {
+    static func check(_ condition: Bool, _ message: String) {
+        guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) }
+        print("PASS: \(message)")
+    }
+    static func wait(_ condition: () -> Bool) {
+        if !SelfTest.settle(condition, step: 0.005) { check(false, "interface workflow settles") }
+    }
+    static func run(output: URL) throws {
+        let root = output.appendingPathComponent("interface-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        let photos = root.appendingPathComponent("photos", isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        for (i, material) in [Material.stripes, .dots, .rings].enumerated() {
+            let layer = Layer(name: material.label, material: material, frequency: Double(5 + i * 3), ink: Ink(0.7 - Double(i) * 0.2, 0.25, 0.2 + Double(i) * 0.25))
+            try Renderer.normalizedPNG(Renderer.pattern(layer, w: 600, h: 600)!, maximum: 600)!.write(to: photos.appendingPathComponent("\(material.label).png"))
+        }
+        let studio = Studio(restoreSource: false, starter: false)
+        var seeds = RecipeRandom(seed: 3)
+        studio.nextSeed = { seeds.next() }
+        studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.tests.\(UUID().uuidString)"))
+        studio.setSourceFolder(photos, scan: false)
+        selection(studio)
+        try adjusted(studio, root: root)
+        original(studio)
+    }
+    private static func make(_ studio: Studio, _ count: Int = 6) { studio.makeTrials(count: count); wait { !studio.makingTrials } }
+
+    private static func selection(_ studio: Studio) {
+        make(studio)
+        check(studio.gridSelection == studio.orderedTrials[0].id, "the first preview of a new set is selected")
+        let earlier = studio.orderedTrials[3].id
+        studio.toggleFavourite(earlier); studio.gridSelection = earlier; studio.picksOnly = true
+        make(studio)
+        check(studio.gridSelection == studio.orderedTrials[0].id && studio.gridSelection != earlier && !studio.picksOnly, "a new set selects its own first preview, and Picks gives way to it")
+        studio.makeVariations(of: earlier); studio.gridSelection = studio.orderedTrials[2].id
+        let chosen = studio.gridSelection
+        wait { !studio.makingTrials }
+        check(studio.gridSelection == chosen, "a new row leaves a selection made meanwhile alone")
+        studio.openTrial(earlier); studio.makeVariations(of: earlier); wait { !studio.makingTrials }
+        check(studio.gridSelection == studio.orderedTrials[0].id && studio.trials.last!.group == studio.groups[0].id, "variations made in Refine are selected in the grid")
+        studio.gridSelection = nil; studio.picksOnly = true
+        check(studio.gridSelection == earlier, "without a selection the first visible preview is selected")
+        studio.picksOnly = false
+    }
+
+    private static func adjusted(_ studio: Studio, root: URL) throws {
+        let edited = studio.orderedTrials.first { !studio.favouriteTrials.contains($0.id) }!.id, reset = studio.orderedTrials.last { !studio.favouriteTrials.contains($0.id) }!.id
+        studio.openTrial(edited); studio.change("contrast") { $0.warp.contrast = 1.4 }
+        check(!studio.canMakeTrials, "a new set can't be made in Refine")
+        let before = studio.trials.map(\.id)
+        studio.makeTrials(count: 6)
+        check(studio.stage == .refine && !studio.makingTrials && studio.trials.map(\.id) == before, "the open preview is never replaced by a new set")
+        studio.openTrial(reset); studio.change("contrast") { $0.warp.contrast = 1.4 }; studio.resetActiveTrial(); studio.showTrials()
+        let picks = studio.favouriteTrials
+        make(studio)
+        check(studio.trials.count == 6 + picks.count + 1 && picks.isSubset(of: Set(studio.trials.map(\.id))) && studio.trials.first { $0.id == edited }?.art.warp.contrast == 1.4,
+              "a new set keeps picks and adjusted previews, and replaces one that was reset")
+
+        // More previews than the session keeps: the oldest ones were adjusted or picked.
+        let base = studio.trials[0]
+        var many = SessionStore.Contents(groups: [TrialGroup(id: 1, title: "Many")], nextNumber: 261, nextGroup: 2)
+        for number in 1...260 {
+            var trial = Trial(number: number, style: base.generated, art: base.original, thumbnail: base.thumbnail)
+            trial.group = 1
+            if (6...10).contains(number) { trial.art.warp.contrast = 1.33 }
+            many.trials.append(trial)
+        }
+        many.picks = Set(many.trials.prefix(5).map(\.id))
+        let store = SessionStore(root.appendingPathComponent("home")); store.save(many) { _ in }; store.finish(); store.release()
+        let again = SessionStore(root.appendingPathComponent("home")), restored = Studio(restoreSource: false, starter: false, session: again)
+        check(restored.trials.map(\.number) == Array(1...10) + Array(61...260) && restored.trials.filter(\.adjusted).map(\.number) == Array(6...10) && restored.trials[7].art.warp.contrast == 1.33,
+              "adjusted previews return after a relaunch, beyond the 200 other previews")
+        check(restored.gridSelection == restored.orderedTrials[0].id, "a session saved without a selection opens with its first preview selected")
+        restored.setSourceFolder(root.appendingPathComponent("photos"), scan: false); make(restored, 3)
+        check(restored.trials.count == 13 && restored.trials.filter(\.adjusted).count == 5, "a new set keeps adjusted previews of a restored session")
+        again.release()
+    }
+
+    private static func original(_ studio: Studio) {
+        let trial = studio.orderedTrials[0]
+        studio.openTrial(trial.id)
+        studio.change("still") { $0.warp.twist = 0; $0.warp.bulge = 0; $0.warp.contrast = 1.2 }
+        let still = studio.art
+        studio.moveWarpCentre(x: 0.2, y: 0.7)
+        check(studio.art == still, "a click on the artwork changes nothing without twist or bulge")
+        studio.change("twist") { $0.warp.twist = 1 }
+        studio.moveWarpCentre(x: 0.2, y: 1.7)
+        check(studio.art.warp.centerX == 0.2 && studio.art.warp.centerY == 1, "with twist it moves the centre")
+        let turned = studio.art
+        studio.showOriginal(true); studio.moveWarpCentre(x: 0.9, y: 0.9)
+        check(studio.art == turned && studio.canvasLabel == "Original", "a click on the original picture is not an edit, and the canvas is labelled")
+        for (name, edit) in [("a slider", { studio.setRefinement("colour", value: 0.5) }), ("undo", studio.undo), ("redo", studio.redo), ("a new pattern", { studio.addPattern(.dots) })] {
+            studio.showOriginal(true); edit()
+            check(!studio.comparing, "\(name) switches Original off")
+        }
+        studio.setStudy(.notan); studio.showOriginal(true)
+        check(studio.canvasLabel == "Original · Notan", "Original and Notan are labelled together")
+        studio.setStudy(.colour); studio.showOriginal(false); studio.showTrials()
+        check(studio.canvasLabel == nil, "the picture in colour has no label")
+    }
+}

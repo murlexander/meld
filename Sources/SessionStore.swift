@@ -53,8 +53,9 @@ final class SessionStore {
         func encode(to encoder: Encoder) throws { try value?.encode(to: encoder) }
     }
     static let currentFormat = 1
-    /// Every pick is saved, and this many of the newest other previews, which bounds the size on disk.
-    static let unpickedLimit = 200
+    /// Every pick and every adjusted preview is saved, and this many of the newest others, which
+    /// bounds the size on disk.
+    static let otherLimit = 200
     /// The user's own session. Tests, benchmarks and snapshots must use a folder of their own.
     static var standard: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -125,9 +126,10 @@ final class SessionStore {
             try takeLock()
             if unavailable != nil { return }
         }
-        let extra = contents.trials.filter { !contents.picks.contains($0.id) }.map(\.number).sorted(by: >)
-        let oldest = extra.count > Self.unpickedLimit ? extra[Self.unpickedLimit - 1] : 0
-        let kept = contents.trials.filter { contents.picks.contains($0.id) || $0.number >= oldest }
+        let work = Set(contents.trials.filter { contents.picks.contains($0.id) || $0.adjusted }.map(\.id))
+        let extra = contents.trials.filter { !work.contains($0.id) }.map(\.number).sorted(by: >)
+        let oldest = extra.count > Self.otherLimit ? extra[Self.otherLimit - 1] : 0
+        let kept = contents.trials.filter { work.contains($0.id) || $0.number >= oldest }
         let before = Set(saved.values.map(\.name))
         var names: [UUID: Saved] = [:], failure: Error?
         for trial in kept {

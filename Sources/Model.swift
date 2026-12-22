@@ -216,9 +216,11 @@ struct Artwork: Equatable {
     private(set) var exportingTrials = false
     private(set) var trialExportProgress = 0
     private(set) var trialExportTotal = 0
-    /// Grid rows, newest first. A new set keeps earlier picks in their original rows.
+    /// Grid rows, newest first. A new set keeps earlier picks and adjusted previews in their original rows.
     private(set) var groups: [TrialGroup] = []
     var gridSelection: UUID?
+    /// The selection when the row being made was started.
+    @ObservationIgnored private var selectionBeforeRow: UUID?
     var picksOnly = false { didSet { keepSelectionVisible() } }
     /// Main colours of the refined preview as displayed (before any value study).
     private(set) var palette: [Ink] = []
@@ -404,6 +406,7 @@ struct Artwork: Equatable {
         let old = art
         body(&art)
         guard art != old else { return }
+        if comparing { comparing = false } // An edit of a hidden picture would look like a broken control.
         if key != lastKey || Date().timeIntervalSince(lastChange) > 0.45 {
             history.append(old)
             refinementHistory.append(refinement)
@@ -419,6 +422,23 @@ struct Artwork: Equatable {
             if let i = a.layers.firstIndex(where: { $0.id == id }) { body(&a.layers[i]) }
         }
     }
+    /// What the canvas shows instead of the adjusted picture in colour, or nil.
+    var canvasLabel: String? {
+        let views = (comparing ? ["Original"] : []) + (study == .colour ? [] : [study.rawValue])
+        return views.isEmpty ? nil : views.joined(separator: " · ")
+    }
+    /// Shows the generated picture instead of the adjusted one, until it is switched off or an edit is made.
+    func showOriginal(_ on: Bool) {
+        guard comparing != on else { return }
+        comparing = on; schedule()
+    }
+    /// Twist and bulge turn around this point. Without either, moving it would change nothing in
+    /// sight, and the preview would count as adjusted.
+    var hasWarpCentre: Bool { art.warp.twist != 0 || art.warp.bulge != 0 }
+    func moveWarpCentre(x: Double, y: Double) {
+        guard hasWarpCentre, !comparing else { return }
+        change("warp-center") { $0.warp.centerX = min(1, max(0, x)); $0.warp.centerY = min(1, max(0, y)) }
+    }
     func undo() {
         guard let previous = history.popLast() else { return }
         future.append(art); refinementFuture.append(refinement)
@@ -430,6 +450,7 @@ struct Artwork: Equatable {
         art = next; refinement = refinementFuture.popLast() ?? Refinement(); finishHistory()
     }
     private func finishHistory() {
+        if comparing { comparing = false }
         lastKey = ""; revision += 1
         if !art.layers.contains(where: { $0.id == selected }) { selected = art.layers.last?.id }
         schedule()
@@ -690,10 +711,13 @@ struct Artwork: Equatable {
         gridSelection = nil
         storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .material
     }
+    /// Not in Refine, where a new set could replace the preview being looked at.
+    var canMakeTrials: Bool { sourceFolder != nil && stage != .refine && !materialsBusy && !makingTrials && !exportingTrials }
     func makeTrials(count: Int = 36) {
+        guard canMakeTrials else { return }
         findSourceFolder()
-        guard let folder = sourceFolder, !materialsBusy, !makingTrials, !exportingTrials else { return }
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews
+        guard let folder = sourceFolder else { return }
+        stage = .previews; selectionBeforeRow = gridSelection
         // The interface offers one useful batch size. A bound also protects programmatic calls.
         let count = min(48, max(1, count))
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
@@ -752,9 +776,9 @@ struct Artwork: Equatable {
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled else { return }
                         if first {
-                            // Replace the previous set, keeping its picks in their own rows.
-                            self.keepOnlyPicks()
-                            self.groups.insert(group, at: 0); self.setCount += 1
+                            // Replace the previous set, keeping picks and adjusted previews in their own rows.
+                            self.keepOnlyWork()
+                            self.setCount += 1
                             self.trialsFolder = folder; self.trialProgress = 0; started = true
                         }
                         self.append(trial, to: group)
@@ -788,15 +812,20 @@ struct Artwork: Equatable {
         trialJob.cancel(); makingTrials = false
         trialMessage = trialProgress > 0 ? "Stopped at \(counted(trialProgress, "preview"))" : "Generation stopped"
     }
-    private func keepOnlyPicks() {
-        trials.removeAll { !favouriteTrials.contains($0.id) }
+    private func keepOnlyWork() {
+        trials.removeAll { !favouriteTrials.contains($0.id) && !$0.adjusted }
         groups.removeAll { group in !trials.contains { $0.group == group.id } }
         if let id = gridSelection, !trials.contains(where: { $0.id == id }) { gridSelection = nil }
     }
+    /// Adds a preview to a row. The first one brings the row into the grid and is selected, unless
+    /// another preview was selected while the row was being made.
     private func append(_ trial: Trial, to group: TrialGroup) {
         var trial = trial
         trial.number = nextTrialNumber; trial.group = group.id; nextTrialNumber += 1
         trials.append(trial); trialProgress += 1
+        guard groups.first?.id != group.id else { return }
+        groups.insert(group, at: 0); picksOnly = false
+        if gridSelection == nil || gridSelection == selectionBeforeRow { gridSelection = trial.id }
     }
     /// Grid order: newest row first, then generation order within a row.
     var orderedTrials: [Trial] {
@@ -860,7 +889,7 @@ struct Artwork: Equatable {
               ready(id, "vary", then: { [weak self] in self?.makeVariations(of: id, count: count, focus: focus) }) else { return }
         storeActiveTrial()
         guard let base = trials.first(where: { $0.id == id }) else { return }
-        cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false
+        cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false; selectionBeforeRow = gridSelection
         let count = min(48, max(1, count))
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
         makingTrials = true; trialProgress = 0; trialMessage = "Making variations of \(base.title)…"
@@ -890,10 +919,9 @@ struct Artwork: Equatable {
                 }
             } deliver: { _, trial in
                 guard let trial, !task.cancelled else { return }
-                produced += 1; let first = produced == 1
+                produced += 1
                 DispatchQueue.main.async {
                     guard self.trialJob === task, !task.cancelled else { return }
-                    if first { self.groups.insert(group, at: 0) }
                     self.append(trial, to: group)
                     self.trialMessage = "Making variations · \(self.trialProgress) of \(count)"
                 }
@@ -924,7 +952,7 @@ struct Artwork: Equatable {
     /// read again and must be the file the recipe was made from; other recipes are refused.
     func openRecipes(_ urls: [URL]) {
         guard canOpenRecipes, !urls.isEmpty else { return }
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false
+        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false; selectionBeforeRow = gridSelection
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
         makingTrials = true; trialProgress = 0; trialMessage = "Opening recipes…"
         let group = TrialGroup(id: nextGroupID, title: "Recipes"), folder = sourceFolder
@@ -943,10 +971,9 @@ struct Artwork: Equatable {
                         return (Trial(number: 0, style: card.style, art: art, thumbnail: image), card.app)
                     }
                     if app.renderer != RecipeCard.currentRenderer || app.macOS != RecipeCard.currentApp.macOS { differs = true }
-                    opened += 1; let first = opened == 1
+                    opened += 1
                     DispatchQueue.main.async {
                         guard self.trialJob === task, !task.cancelled else { return }
-                        if first { self.groups.insert(group, at: 0) }
                         self.append(trial, to: group); self.favouriteTrials.insert(trial.id)
                         self.trialMessage = "Opening recipes · \(self.trialProgress) of \(urls.count)"
                     }
@@ -1040,8 +1067,10 @@ struct Artwork: Equatable {
         }
     }
     /// When a pick change or the Picks filter hides the selection, select its nearest visible neighbour.
+    /// Without a selection, select the first preview, so that the keyboard commands have one.
     private func keepSelectionVisible() {
-        guard stage == .previews, let id = gridSelection else { return }
+        guard stage == .previews else { return }
+        guard let id = gridSelection else { gridSelection = visibleTrials.first?.id; return }
         let visible = Set(visibleTrials.map(\.id))
         guard !visible.contains(id) else { return }
         let ordered = orderedTrials
@@ -1287,7 +1316,7 @@ struct Artwork: Equatable {
         trials = contents.trials; favouriteTrials = contents.picks; groups = contents.groups; staleThumbnails = contents.stale
         nextTrialNumber = contents.nextNumber; nextGroupID = contents.nextGroup; setCount = contents.sets
         batchAspect = contents.aspect; trialsFolder = contents.folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        gridSelection = contents.selection; stage = trials.isEmpty ? .material : .previews
+        gridSelection = contents.selection ?? visibleTrials.first?.id; stage = trials.isEmpty ? .material : .previews
         trialMessage = "Last session restored"
     }
     /// Asks Observation for the next change to anything that is saved, so no edit can be forgotten here.

@@ -243,19 +243,23 @@ struct RefinementView: View {
                     .background(.white).shadow(color: .black.opacity(0.10), radius: 8, y: 3)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                        guard detailed, activePanel == .adjust, !studio.comparing else { return }
-                        studio.change("warp-center") { a in
-                            a.warp.centerX = min(1, max(0, value.location.x / w))
-                            a.warp.centerY = min(1, max(0, value.location.y / h))
-                        }
+                        guard detailed, activePanel == .adjust else { return }
+                        studio.moveWarpCentre(x: value.location.x / w, y: value.location.y / h)
                     })
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .top) {
+            // Otherwise the colour controls, or all of them, would seem to do nothing.
+            if let view = studio.canvasLabel {
+                Text(view).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(.regularMaterial, in: Capsule()).padding(.top, 20).allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .bottom) {
-            if studio.materialsBusy || studio.rendering || studio.exporting || studio.comparing || statusHint != nil {
+            if studio.materialsBusy || studio.rendering || studio.exporting || statusHint != nil {
                 HStack(spacing: 6) {
                     if studio.materialsBusy || studio.rendering || studio.exporting { ProgressView().controlSize(.mini) }
-                    Text(studio.comparing ? "Original preview" : studio.gathering ? "Mixing…" : studio.importing ? "Adding images…" : studio.readingPhotos ? "Reading photos…" : studio.exporting ? "Exporting…" : studio.sourceScanning ? "Looking for images…" : studio.rendering ? "Updating…" : statusHint ?? "")
+                    Text(studio.gathering ? "Mixing…" : studio.importing ? "Adding images…" : studio.readingPhotos ? "Reading photos…" : studio.exporting ? "Exporting…" : studio.sourceScanning ? "Looking for images…" : studio.rendering ? "Updating…" : statusHint ?? "")
                 }.font(.caption).lineLimit(2).padding(.horizontal, 10).padding(.vertical, 6)
                     .background(.regularMaterial, in: Capsule()).padding(8).padding(.bottom, 48).allowsHitTesting(false)
             }
@@ -345,7 +349,7 @@ struct RefinementView: View {
             dial("Twist", value: warpValue(\.twist, "twist"), range: -5...5, defaultValue: 0, format: .decimal)
             dial("Bulge", value: warpValue(\.bulge, "bulge"), range: -0.9...0.9, defaultValue: 0, format: .percent)
             dial("Pixelate", value: warpValue(\.pixel, "pixel"), range: 0...1, defaultValue: 0, format: .percent)
-            if studio.art.warp.twist != 0 || studio.art.warp.bulge != 0 {
+            if studio.hasWarpCentre {
                 Text("Drag on the artwork to move the centre.").font(.caption).foregroundStyle(.secondary)
             }
             Divider()
@@ -578,7 +582,7 @@ private struct RefinementToolbar: View, Equatable {
     private struct CompareToggle: View {
         var studio: Studio
         var body: some View {
-            Toggle(isOn: Binding(get: { studio.comparing }, set: { studio.comparing = $0; studio.schedule() })) {
+            Toggle(isOn: Binding(get: { studio.comparing }, set: { studio.showOriginal($0) })) {
                 Image(systemName: "square.lefthalf.filled")
             }
             .toggleStyle(.button).accessibilityLabel("Original preview")
