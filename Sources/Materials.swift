@@ -58,18 +58,21 @@ final class MaterialLoader {
         guard !cancelled() else { return nil }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let stamp = SourceOrigin.Stamp(url)
         let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
         let type = source.flatMap { CGImageSourceGetType($0) }.flatMap { UTType($0 as String) }
         let isRaw = Self.rawExtensions.contains(url.pathExtension.lowercased()) || type?.conforms(to: .rawImage) == true
         var cg: CGImage?
         var usedPreview = false
+        var native = CGSize.zero
         if isRaw, let raw = CIRAWFilter(imageURL: url) {
             raw.isDraftModeEnabled = true
-            let edge = max(raw.nativeSize.width, raw.nativeSize.height)
+            native = raw.nativeSize
+            let edge = max(native.width, native.height)
             if edge > 0 { raw.scaleFactor = Float(min(1, CGFloat(maximum) / edge)) }
             if let output = raw.outputImage { cg = raster(output, maximum: maximum) }
             if cg == nil, let preview = raw.previewImage {
-                cg = raster(preview, maximum: maximum); usedPreview = cg != nil
+                cg = raster(preview, maximum: maximum); usedPreview = cg != nil; native = preview.extent.size
             }
         }
         guard !cancelled() else { return nil }
@@ -80,9 +83,19 @@ final class MaterialLoader {
             options[isRaw ? kCGImageSourceCreateThumbnailFromImageIfAbsent : kCGImageSourceCreateThumbnailFromImageAlways] = true
             cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
             usedPreview = isRaw && cg != nil
+            let properties = isRaw ? nil : CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            native = CGSize(width: properties?[kCGImagePropertyPixelWidth] as? Int ?? 0, height: properties?[kCGImagePropertyPixelHeight] as? Int ?? 0)
         }
         guard !cancelled(), let cg else { return nil }
-        var layer = Layer(name: url.deletingPathExtension().lastPathComponent + (isRaw ? (usedPreview ? " (RAW preview)" : " (RAW)") : ""), material: .image, image: SourceImage(cg))
+        // Decoded pixels are upright, while the file's own size may be before rotation. A camera
+        // preview of unknown size counts as no larger than what was decoded.
+        if (native.width > native.height) != (cg.width > cg.height) { native = CGSize(width: native.height, height: native.width) }
+        let origin = stamp.map {
+            SourceOrigin(path: url.path, bytes: $0.bytes, modified: $0.modified,
+                         nativeWidth: max(cg.width, Int(native.width)), nativeHeight: max(cg.height, Int(native.height)),
+                         workingMaximum: maximum, development: usedPreview ? .rawPreview : isRaw ? .raw : .image)
+        }
+        var layer = Layer(name: url.deletingPathExtension().lastPathComponent + (isRaw ? (usedPreview ? " (RAW preview)" : " (RAW)") : ""), material: .image, image: SourceImage(cg, origin: origin))
         layer.sourcePath = url.path
         return LoadedMaterial(layer: layer, usedRawPreview: usedPreview)
     }

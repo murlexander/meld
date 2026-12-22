@@ -200,10 +200,10 @@ enum PipelineTests {
         let saved = try FileManager.default.contentsOfDirectory(at: batch, includingPropertiesForKeys: nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let later = try FileManager.default.contentsOfDirectory(at: batch, includingPropertiesForKeys: nil)
-        let titles = Set(studio.trials.map { "\($0.title).png" } + ["Contact sheet.png"])
-        check(studio.trialExportProgress < 36 && saved.count == studio.trialExportProgress + 1 && later.count == saved.count
+        let titles = Set(studio.trials.flatMap { ["\($0.title).png", "\($0.title).recipe.json"] } + ["Contact sheet.png"])
+        check(studio.trialExportProgress < 36 && saved.count == studio.trialExportProgress * 2 + 1 && later.count == saved.count
               && saved.allSatisfy { titles.contains($0.lastPathComponent) },
-              "cancelling a parallel export keeps finished PNGs and their contact sheet with no late writes")
+              "cancelling a parallel export keeps finished PNGs, one recipe card each and the contact sheet, with no late writes")
         let name = batch.lastPathComponent
         check(name.range(of: #"^Meld picks \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} [0-9A-F]{6}$"#, options: .regularExpression) != nil,
               "export folder names use a 24-hour time regardless of the clock setting")

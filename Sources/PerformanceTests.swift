@@ -157,8 +157,8 @@ enum PerformanceTests {
         let exportFolder = try FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil).last!
         let saved = try FileManager.default.contentsOfDirectory(at: exportFolder, includingPropertiesForKeys: nil)
         check(studio.trialExportProgress > 0 && studio.trialExportProgress < 36
-              && saved.count == studio.trialExportProgress + 1 && saved.contains { $0.lastPathComponent == "Contact sheet.png" },
-              "cancelled export keeps completed PNGs and their contact sheet")
+              && saved.count == studio.trialExportProgress * 2 + 1 && saved.contains { $0.lastPathComponent == "Contact sheet.png" },
+              "cancelled export keeps completed PNGs, their recipe cards and a contact sheet")
         if let rawPath = ProcessInfo.processInfo.environment["MELD_RAW_FIXTURE"] {
             let rawCopy = output.appendingPathComponent("independent-RAW.NEF")
             try Data(contentsOf: URL(fileURLWithPath: rawPath)).write(to: rawCopy)

@@ -3,14 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Observation
 
-enum Material: String, CaseIterable {
+enum Material: String, CaseIterable, Codable {
     case image, stripes, dots, checker, rings, noise
     var label: String { rawValue.capitalized }
     var symbol: String {
         switch self { case .image: return "photo"; case .stripes: return "line.3.horizontal"; case .dots: return "circle.grid.3x3.fill"; case .checker: return "square.grid.3x3.fill"; case .rings: return "circle.dotted"; case .noise: return "sparkles" }
     }
 }
-enum Blend: String, CaseIterable {
+enum Blend: String, CaseIterable, Codable {
     case normal, multiply, screen, overlay, softLight, hardLight, colorDodge, colorBurn, difference, exclusion, luminosity, color
     var label: String {
         switch self {
@@ -29,25 +29,25 @@ enum Blend: String, CaseIterable {
     }
 }
 /// Where an image layer shows: everywhere, where the layers below are bright or dark, or along a soft fade.
-enum MaskKind: String, CaseIterable {
+enum MaskKind: String, CaseIterable, Codable {
     case none, bright, dark, linear, radial
     var label: String {
         switch self { case .none: return "None"; case .bright: return "Bright areas"; case .dark: return "Dark areas"; case .linear: return "Linear fade"; case .radial: return "Radial fade" }
     }
 }
-enum Symmetry: String, CaseIterable {
+enum Symmetry: String, CaseIterable, Codable {
     case none, vertical, horizontal, both
     var label: String {
         switch self { case .none: return "Off"; case .vertical: return "Left · right"; case .horizontal: return "Top · bottom"; case .both: return "Four ways" }
     }
 }
-enum ColourTreatment: String, CaseIterable {
+enum ColourTreatment: String, CaseIterable, Codable {
     case none, gradientMap, paletteSwap, posterize, hue
     var label: String {
         switch self { case .none: return "None"; case .gradientMap: return "Gradient map"; case .paletteSwap: return "Palette swap"; case .posterize: return "Posterize"; case .hue: return "Hue shift" }
     }
 }
-enum BlurKind: String, CaseIterable {
+enum BlurKind: String, CaseIterable, Codable {
     case none, motion, zoom
     var label: String { self == .none ? "Off" : rawValue.capitalized }
 }
@@ -73,7 +73,22 @@ struct Effects: Equatable {
     var grain = 0.0
     var grainBlend = Blend.softLight
 }
-struct Ink: Equatable {
+extension Effects: Codable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = Effects()
+        symmetry = try c.value(.symmetry, d.symmetry); splitX = try c.value(.splitX, d.splitX); splitY = try c.value(.splitY, d.splitY)
+        colour = try c.value(.colour, d.colour); colourMix = try c.value(.colourMix, d.colourMix); colours = try c.value(.colours, d.colours)
+        levels = try c.value(.levels, d.levels); hue = try c.value(.hue, d.hue)
+        blur = try c.value(.blur, d.blur); blurAmount = try c.value(.blurAmount, d.blurAmount)
+        blurAngle = try c.value(.blurAngle, d.blurAngle); blurMix = try c.value(.blurMix, d.blurMix)
+        grain = try c.value(.grain, d.grain); grainBlend = try c.value(.grainBlend, d.grainBlend)
+    }
+}
+extension KeyedDecodingContainer {
+    /// Recipe cards leave out settings added after they were written; those keep their default.
+    func value<T: Decodable>(_ key: Key, _ fallback: T) throws -> T { try decodeIfPresent(T.self, forKey: key) ?? fallback }
+}
+struct Ink: Equatable, Codable {
     var r: Double; var g: Double; var b: Double
     var color: Color { Color(red: r, green: g, blue: b) }
     var cg: CGColor { CGColor(red: r, green: g, blue: b, alpha: 1) }
@@ -112,6 +127,26 @@ struct Layer: Identifiable, Equatable {
     var ink = Ink(0.17, 0.23, 0.38)
     var paper = Ink(0.95, 0.76, 0.42)
 }
+/// A recipe card stores a layer's settings; its photograph is listed separately.
+extension Layer: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case name, material, visible, opacity, blend, scale, rotation, x, y, frequency, tiles, stretch, stretchAngle
+        case mask, maskPosition, maskSoftness, maskAngle, maskX, maskY, ink, paper
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Layer(name: try c.decode(String.self, forKey: .name), material: try c.decode(Material.self, forKey: .material))
+        name = d.name; material = d.material
+        visible = try c.value(.visible, d.visible); opacity = try c.value(.opacity, d.opacity); blend = try c.value(.blend, d.blend)
+        scale = try c.value(.scale, d.scale); rotation = try c.value(.rotation, d.rotation); x = try c.value(.x, d.x); y = try c.value(.y, d.y)
+        frequency = try c.value(.frequency, d.frequency); tiles = try c.value(.tiles, d.tiles)
+        stretch = try c.value(.stretch, d.stretch); stretchAngle = try c.value(.stretchAngle, d.stretchAngle)
+        mask = try c.value(.mask, d.mask); maskPosition = try c.value(.maskPosition, d.maskPosition)
+        maskSoftness = try c.value(.maskSoftness, d.maskSoftness); maskAngle = try c.value(.maskAngle, d.maskAngle)
+        maskX = try c.value(.maskX, d.maskX); maskY = try c.value(.maskY, d.maskY)
+        ink = try c.value(.ink, d.ink); paper = try c.value(.paper, d.paper)
+    }
+}
 struct Warp: Equatable {
     var wave = 0.0
     var wavelength = 3.0
@@ -122,6 +157,15 @@ struct Warp: Equatable {
     var contrast = 1.0
     var centerX = 0.5
     var centerY = 0.5
+}
+extension Warp: Codable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = Warp()
+        wave = try c.value(.wave, d.wave); wavelength = try c.value(.wavelength, d.wavelength)
+        twist = try c.value(.twist, d.twist); bulge = try c.value(.bulge, d.bulge); pixel = try c.value(.pixel, d.pixel)
+        saturation = try c.value(.saturation, d.saturation); contrast = try c.value(.contrast, d.contrast)
+        centerX = try c.value(.centerX, d.centerX); centerY = try c.value(.centerY, d.centerY)
+    }
 }
 struct Artwork: Equatable {
     var layers: [Layer] = [] // bottom to top
@@ -815,6 +859,63 @@ struct Artwork: Equatable {
         }
     }
 
+    func openRecipePanel() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = true
+        panel.message = "Choose recipes that Meld exported beside its PNGs"
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window) { [weak self] response in
+                if response == .OK { self?.openRecipes(panel.urls) }
+            }
+        } else if panel.runModal() == .OK { openRecipes(panel.urls) }
+    }
+    var canOpenRecipes: Bool { !materialsBusy && !makingTrials && !exportingTrials }
+    /// Opens exported recipes as a new row of picks, so a new set keeps them. Each photograph is
+    /// read again and must be the file the recipe was made from; other recipes are refused.
+    func openRecipes(_ urls: [URL]) {
+        guard canOpenRecipes, !urls.isEmpty else { return }
+        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false
+        trialJob.cancel(); let task = CancellableJob(); trialJob = task
+        makingTrials = true; trialProgress = 0; trialMessage = "Opening recipes…"
+        let group = TrialGroup(id: nextGroupID, title: "Recipes"), folder = sourceFolder
+        nextGroupID += 1
+        trialsQueue.async { [weak self] in
+            guard let self else { return }
+            let renderer = self.batchRenderer, reader = RecipeReader(folder: folder, cancelled: { task.cancelled })
+            defer { renderer.context.clearCaches() }
+            var opened = 0, problems: [String] = [], differs = false
+            for url in urls {
+                if task.cancelled { return }
+                do {
+                    let (trial, app) = try autoreleasepool { () -> (Trial, RecipeCard.App) in
+                        let card = try RecipeCard(contentsOf: url), art = try reader.artwork(card)
+                        guard let image = renderer.render(art, longEdge: 480) else { throw CocoaError(.fileReadUnknown) }
+                        return (Trial(number: 0, style: card.style, art: art, thumbnail: image), card.app)
+                    }
+                    if app.renderer != RecipeCard.currentRenderer || app.macOS != RecipeCard.currentApp.macOS { differs = true }
+                    opened += 1; let first = opened == 1
+                    DispatchQueue.main.async {
+                        guard self.trialJob === task, !task.cancelled else { return }
+                        if first { self.groups.insert(group, at: 0) }
+                        self.append(trial, to: group); self.favouriteTrials.insert(trial.id)
+                        self.trialMessage = "Opening recipes · \(self.trialProgress) of \(urls.count)"
+                    }
+                } catch { problems.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            DispatchQueue.main.async {
+                guard self.trialJob === task, !task.cancelled else { return }
+                self.makingTrials = false
+                self.trialMessage = "Opened \(opened) recipe\(opened == 1 ? "" : "s")"
+                if differs { self.trialMessage += " · made on another version, may look slightly different" }
+                self.status = self.trialMessage
+                if !problems.isEmpty {
+                    self.error = "Couldn’t open \(problems.count) of \(urls.count) recipe\(urls.count == 1 ? "" : "s").\n" + problems.prefix(3).joined(separator: "\n")
+                }
+                if self.trials.isEmpty { self.stage = .material }
+            }
+        }
+    }
+
     /// Copies a full-size PNG of a preview (or the open refinement) to the clipboard.
     func copyImage(of id: UUID? = nil) {
         storeActiveTrial()
@@ -945,7 +1046,7 @@ struct Artwork: Equatable {
         guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.canCreateDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "Export picks"
-        panel.message = "Export \(chosen.count) PNGs and a contact sheet into a new folder"
+        panel.message = "Export \(chosen.count) PNGs with their recipes and a contact sheet into a new folder"
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             panel.beginSheetModal(for: window) { [weak self] response in
                 if response == .OK, let folder = panel.url { self?.exportTrials(chosen, to: folder) }
@@ -978,6 +1079,9 @@ struct Artwork: Equatable {
                 DispatchQueue.main.async {
                     self.exportingTrials = false
                     self.status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(completed) preview\(completed == 1 ? "" : "s") in \(folder.lastPathComponent)"
+                    if outcome.lockedRecipes > 0 {
+                        self.status += " · \(outcome.lockedRecipes) recipe\(outcome.lockedRecipes == 1 ? "" : "s") can’t be reopened because the photos changed"
+                    }
                     self.trialMessage = self.status
                 }
             } catch {
@@ -1001,16 +1105,24 @@ struct Artwork: Equatable {
     }
     func export(to url: URL) {
         guard !exporting else { return }
-        exporting = true; let snapshot = art
+        exporting = true; let snapshot = art, trial = activeTrial
         exportQueue.async { [weak self] in
             guard let self else { return }
             do {
-                try autoreleasepool {
+                let canReopen = try autoreleasepool { () -> Bool in
                     guard let cg = Renderer.renderAlone(snapshot, longEdge: 2400),
                           let data = PNGExport.data(cg) else { throw CocoaError(.fileWriteUnknown) }
                     try data.write(to: url, options: .atomic)
+                    guard let trial else { return true }
+                    let card = RecipeCard(title: trial.title, style: trial.style, art: snapshot,
+                                          output: .init(file: url.lastPathComponent, width: cg.width, height: cg.height), hashes: SourceHashes())
+                    try card.data().write(to: RecipeCard.url(beside: url), options: .atomic)
+                    return card.canReopen
                 }
-                DispatchQueue.main.async { self.exporting = false; self.status = "Exported \(url.lastPathComponent)" }
+                DispatchQueue.main.async {
+                    self.exporting = false
+                    self.status = "Exported \(url.lastPathComponent)" + (canReopen ? "" : " · its recipe can’t be reopened because the photos changed")
+                }
             } catch { DispatchQueue.main.async { self.exporting = false; self.error = "Couldn’t export: \(error.localizedDescription)" } }
         }
     }

@@ -205,22 +205,28 @@ enum TrialExporter {
     struct Outcome {
         /// Written trials in their chosen order, with thumbnails from the exported pixels.
         var exported: [Trial] = []
+        /// Recipe cards that can't be opened again, because their photographs changed before the export.
+        var lockedRecipes = 0
         var failure: Error?
     }
 
-    /// Renders and writes 2400-pixel PNGs a few at a time. Cancellation stops new work
-    /// and is checked again before encoding and writing; finished files are kept.
+    private struct Written { var trial: Trial, canReopen: Bool }
+
+    /// Renders and writes 2400-pixel PNGs with their recipe cards, a few at a time. Cancellation
+    /// stops new work and is checked again before encoding and writing; finished files are kept.
     static func write(_ chosen: [Trial], into folder: URL, width: Int = 3,
                       cancelled: () -> Bool, progress: (Int) -> Void) -> Outcome {
         var outcome = Outcome()
         // Encoding overlaps the next render; three lanes keep the GPU busy. Renders take
         // turns: each concurrent GPU render grew the retained footprint by about 250 MB.
-        let renderLane = NSLock()
-        Concurrent.ordered(chosen.count, width: width, stop: { cancelled() || outcome.failure != nil }) { i -> Result<Trial?, Error> in
-            Result { try autoreleasepool { try export(chosen[i], into: folder, renderLane: renderLane, cancelled: cancelled) } }
+        let renderLane = NSLock(), hashes = SourceHashes()
+        Concurrent.ordered(chosen.count, width: width, stop: { cancelled() || outcome.failure != nil }) { i -> Result<Written?, Error> in
+            Result { try autoreleasepool { try export(chosen[i], into: folder, renderLane: renderLane, hashes: hashes, cancelled: cancelled) } }
         } deliver: { _, result in
             switch result {
-            case .success(let trial?): outcome.exported.append(trial); progress(outcome.exported.count)
+            case .success(let written?):
+                outcome.exported.append(written.trial); progress(outcome.exported.count)
+                if !written.canReopen { outcome.lockedRecipes += 1 }
             case .success(nil): break
             case .failure(let error): if outcome.failure == nil { outcome.failure = error }
             }
@@ -228,8 +234,8 @@ enum TrialExporter {
         return outcome
     }
 
-    private static func export(_ trial: Trial, into folder: URL, renderLane: NSLock,
-                               cancelled: () -> Bool) throws -> Trial? {
+    private static func export(_ trial: Trial, into folder: URL, renderLane: NSLock, hashes: SourceHashes,
+                               cancelled: () -> Bool) throws -> Written? {
         if cancelled() { return nil }
         renderLane.lock()
         let rendered = Renderer.renderAlone(trial.art, longEdge: 2400)
@@ -238,7 +244,12 @@ enum TrialExporter {
         if cancelled() { return nil }
         guard let png = PNGExport.data(cg) else { throw CocoaError(.fileWriteUnknown) }
         if cancelled() { return nil }
-        try png.write(to: folder.appendingPathComponent("\(trial.title).png"), options: .withoutOverwriting)
+        let url = folder.appendingPathComponent("\(trial.title).png")
+        try png.write(to: url, options: .withoutOverwriting)
+        // The card follows its PNG with no cancellation check between them.
+        let card = RecipeCard(title: trial.title, style: trial.style, art: trial.art,
+                              output: .init(file: url.lastPathComponent, width: cg.width, height: cg.height), hashes: hashes)
+        try card.data().write(to: RecipeCard.url(beside: url), options: .withoutOverwriting)
         var copy = trial
         let scale = min(1, 480 / Double(max(cg.width, cg.height)))
         if let ctx = Renderer.canvas(w: max(1, Int(Double(cg.width) * scale)), h: max(1, Int(Double(cg.height) * scale))) {
@@ -246,6 +257,6 @@ enum TrialExporter {
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
             if let thumbnail = ctx.makeImage() { copy.thumbnail = thumbnail }
         }
-        return copy
+        return Written(trial: copy, canReopen: card.canReopen)
     }
 }

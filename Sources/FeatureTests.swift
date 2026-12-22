@@ -171,7 +171,7 @@ enum FeatureTests {
         studio.exportTrials(picks, to: exports); wait { !studio.exportingTrials }
         let exportFolder = try FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil).first!
         let exported = try FileManager.default.contentsOfDirectory(atPath: exportFolder.path)
-        check(studio.error == nil && exported.count == picks.count + 1, "picks from different rows export without name collisions")
+        check(studio.error == nil && exported.count == picks.count * 2 + 1, "picks from different rows export without name collisions")
         check(exportFolder.lastPathComponent.range(of: #"^Meld picks \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} "#, options: .regularExpression) != nil,
               "export folder names use a 24-hour time regardless of the user's clock setting")
         studio.copyImage(of: variations[1].id); wait { !studio.copying }

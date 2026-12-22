@@ -88,7 +88,7 @@ struct Refinement: Equatable {
 
 enum SessionStage { case material, previews, refine }
 
-enum CompositionStyle: String, CaseIterable {
+enum CompositionStyle: String, CaseIterable, Codable {
     case flow = "Flow", vortex = "Vortex", blocks = "Blocks"
     case detail = "Detail", tiles = "Tiles"
 }

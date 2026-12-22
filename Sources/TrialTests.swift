@@ -146,9 +146,9 @@ enum TrialTests {
         let newDirectories = Set(try FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil)).subtracting(oldDirectories)
         check(studio.error == nil && newDirectories.count == 1, "favourites export into a new isolated folder")
         let exported = try FileManager.default.contentsOfDirectory(at: newDirectories.first!, includingPropertiesForKeys: nil)
-        check(exported.count == 3 && exported.contains { $0.lastPathComponent == "Contact sheet.png" },
-              "export contains two favourite PNGs and their contact sheet")
-        for url in exported where url.lastPathComponent != "Contact sheet.png" {
+        check(exported.count == 5 && exported.contains { $0.lastPathComponent == "Contact sheet.png" },
+              "export contains two favourite PNGs, their recipe cards and a contact sheet")
+        for url in exported where url.pathExtension == "png" && url.lastPathComponent != "Contact sheet.png" {
             let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
             check(image.width == 1920 && image.height == 2400, "exported trial has full resolution and correct aspect")

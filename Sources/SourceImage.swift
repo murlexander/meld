@@ -2,6 +2,31 @@ import AppKit
 import CoreImage
 import ImageIO
 
+/// The file a working copy was decoded from, as it was at that moment. Recipe cards and large
+/// exports use it to find the same photograph again.
+struct SourceOrigin: Hashable {
+    enum Development: String, Codable { case image, raw, rawPreview }
+    let path: String
+    let bytes: Int64
+    let modified: Date
+    /// Full size of the photograph as displayed, after its orientation is applied.
+    let nativeWidth: Int, nativeHeight: Int
+    /// The size limit the working copy was decoded at.
+    let workingMaximum: Int
+    let development: Development
+
+    struct Stamp: Equatable {
+        let bytes: Int64, modified: Date
+        init?(_ url: URL) {
+            guard let values = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = values[.size] as? NSNumber, let date = values[.modificationDate] as? Date else { return nil }
+            bytes = size.int64Value; modified = date
+        }
+    }
+    /// The file is still in place with the size and date it was decoded at.
+    var unchanged: Bool { Stamp(URL(fileURLWithPath: path)).map { $0.bytes == bytes && $0.modified == modified } ?? false }
+}
+
 /// One immutable, independent working copy shared by recipes, edits and undo.
 /// Keeping decoded pixels avoids compressing to PNG and reopening it per render.
 /// Its lifetime follows the artwork; there is no process-wide image cache.
@@ -13,12 +38,13 @@ final class SourceImage: Equatable {
     let previewImage: CIImage
     /// Perceptual luminance on a coarse grid, rows from the top, for choosing crops cheaply.
     let values: [Double]
+    let origin: SourceOrigin?
     static let valueGrid = 24
 
     static func == (lhs: SourceImage, rhs: SourceImage) -> Bool { lhs === rhs }
 
-    init(_ pixels: CGImage) {
-        self.pixels = pixels
+    init(_ pixels: CGImage, origin: SourceOrigin? = nil) {
+        self.pixels = pixels; self.origin = origin
         previewPixels = Self.resized(pixels, maximum: 1000) ?? pixels
         thumbnail = Self.resized(previewPixels, maximum: 96) ?? previewPixels
         fullImage = CIImage(cgImage: pixels)

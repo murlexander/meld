@@ -34,6 +34,7 @@ private typealias AppState<Value> = SwiftUI.State<Value>
             .commands {
                 CommandGroup(replacing: .newItem) {
                     Button("Choose material…") { studio.chooseMaterial() }.keyboardShortcut("n")
+                    Button("Open Recipe…") { studio.openRecipePanel() }.keyboardShortcut("o").disabled(!studio.canOpenRecipes)
                     Button("Generate 36 previews") { studio.makeTrials() }.keyboardShortcut("r")
                         .disabled(studio.sourceFolder == nil || studio.materialsBusy || studio.makingTrials || studio.exportingTrials)
                     Button("Back to previews") { studio.showTrials() }.disabled(studio.trials.isEmpty)

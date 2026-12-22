@@ -2,6 +2,10 @@
 
 Meld turns a folder of photographs and textures into many abstract images, then helps narrow them to a few painting references. Meld is a personal tool for Alex; there are no plans to distribute it. The core loop is generate, cull, vary, refine and export. Each direction below should make that loop faster or its results more useful to a painter.
 
+## 0.7, December 2026
+
+- Recipe cards: each exported PNG has a JSON file beside it, and Open Recipe turns cards back into editable picks.
+
 ## 0.6, October 2026
 
 - Picks stay when a new set is generated. Preview numbers are unique for the session.
@@ -15,8 +19,7 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 
 1. **Larger exports.** Offer 4800 pixels or a print size. Working copies stop at 2400 pixels, so export would decode the sources again at the larger size.
 2. **Variation focus.** Let a variation row vary one thing: composition, colour, or pattern.
-3. **Recipe card.** Export a small text or JSON file beside each PNG with its sources, style and settings, so a pick can be rendered again later.
-4. **New styles.** Halftone, gradient map, slit-scan and mosaic families, each tested for distinct output like the existing six.
+3. **New styles.** Halftone, gradient map, slit-scan and mosaic families, each tested for distinct output like the existing six.
 
 ## Decisions for Alex
 

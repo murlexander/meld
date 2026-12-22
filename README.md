@@ -15,6 +15,7 @@ Future updates may bring Meld and Louppe together in a broader archive for artwo
 5. Refine a preview: adjust distortion, pattern amount, colour, and contrast. More controls adds masks, mirror, colour treatment, blur and grain. Step through previews with ⌘[ and ⌘]. Esc returns to the grid. Your edits stay with each image.
 6. Check composition with the **Values** and **Notan** views (⌘2, ⌘3), and copy the preview's palette as hex values.
 7. **Export picks** writes 2400-pixel PNGs and a contact sheet with palettes. Copy Image (⇧⌘C) or drag a preview into another app for a single full-size PNG.
+8. Each exported PNG has a recipe card beside it, a small JSON file. **Open Recipe** (⌘O) turns cards back into editable picks, as long as the original photos are unchanged.
 
 A new set keeps your picks in their own rows and replaces the rest. Sessions are still temporary: export picks before closing the app. The last source folder is remembered without scanning at startup.
 

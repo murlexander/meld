@@ -111,7 +111,7 @@ struct TrialsView: View {
 
     private var emptyState: some View {
         VStack(spacing: 14) {
-            if studio.makingTrials { ProgressView(); Text("Finding possibilities in your images…") }
+            if studio.makingTrials { ProgressView(); Text(studio.trialMessage) }
             else if studio.picksOnly {
                 Text("Star a preview to add it to your picks.")
                 Button("Show all previews") { studio.picksOnly = false }.buttonStyle(.bordered)
