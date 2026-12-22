@@ -152,6 +152,14 @@ enum FeatureTests {
         let c = TrialGenerator.vary(edited, materials: pool, seed: 8)
         check(hash(renderer.render(a, longEdge: 240)!) == hash(renderer.render(b, longEdge: 240)!), "a variation seed reproduces its image")
         check(hash(renderer.render(a, longEdge: 240)!) != hash(renderer.render(c, longEdge: 240)!), "different variation seeds differ")
+        let loader = MaterialLoader()
+        let sources = try MaterialLoader.scan(folder).urls.sorted { $0.path < $1.path }.compactMap { loader.load($0, maximum: 600) }
+        focusChecks(sources.map { PreparedMaterial($0.layer) }, renderer: renderer, check: check)
+        let beforeFocus = studio.trials.count
+        studio.makeVariations(of: base.id, focus: .colour); wait { !studio.makingTrials }
+        let coloured = studio.trials.filter { $0.group == studio.groups[0].id }
+        check(coloured.count == 12 && studio.trials.count == beforeFocus + 12 && studio.groups[0].title == "Colour variations of \(base.title)"
+                && studio.trialMessage == "12 colour variations of \(base.title)", "a focused row adds 12 previews under its own heading")
         let keptIDs = studio.trials.map(\.id)
         studio.makeVariations(of: variations[0].id, count: 40); wait { studio.trialProgress > 0 || !studio.makingTrials }
         studio.cancelTrials()
@@ -171,7 +179,7 @@ enum FeatureTests {
         studio.exportTrials(picks, to: exports); wait { !studio.exportingTrials }
         let exportFolder = try FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil).first!
         let exported = try FileManager.default.contentsOfDirectory(atPath: exportFolder.path)
-        check(studio.error == nil && exported.count == picks.count + 1, "picks from different rows export without name collisions")
+        check(studio.error == nil && exported.count == picks.count * 2 + 1, "picks from different rows export without name collisions")
         check(exportFolder.lastPathComponent.range(of: #"^Meld picks \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} "#, options: .regularExpression) != nil,
               "export folder names use a 24-hour time regardless of the user's clock setting")
         studio.copyImage(of: variations[1].id); wait { !studio.copying }
@@ -191,5 +199,60 @@ enum FeatureTests {
         let draggedImage = dragged.flatMap { NSBitmapImageRep(data: (try? Data(contentsOf: $0)) ?? Data()) }
         check(draggedImage.map { max($0.pixelsWide, $0.pixelsHigh) == 2400 } == true && provider.suggestedName?.hasPrefix("Meld ") == true,
               "dragging a preview provides a full-size PNG file")
+    }
+
+    /// Mean difference per colour channel, 0 to 255, between two renders of one size.
+    static func difference(_ a: CGImage, _ b: CGImage) -> Double {
+        let p = a.dataProvider!.data! as Data, q = b.dataProvider!.data! as Data
+        // Alpha is equal, so a fourth of the bytes add nothing.
+        return Double(zip(p, q).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(p.count) * 4 / 3
+    }
+
+    /// A focused row changes its own settings, keeps every other one, and never repeats a picture.
+    private static func focusChecks(_ pool: [PreparedMaterial], renderer: Renderer, check: (Bool, String) -> Void) {
+        func plain(_ art: Artwork) -> Artwork {
+            var art = art
+            for i in art.layers.indices { art.layers[i].id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")! }
+            return art
+        }
+        var kept = true, covered = true, faint = true, budget = true, least: [VariationFocus: Double] = [:]
+        for (s, style) in CompositionStyle.allCases.enumerated() {
+            let base = TrialGenerator.compose(pool, style: style, aspect: "4:3", seed: UInt64(40 + s))
+            for focus in VariationFocus.single {
+                let row = (0..<12).map { TrialGenerator.vary(base, only: focus, materials: pool, seed: 900 + UInt64($0), amount: 0.6 + 0.1 * Double($0)) }
+                kept = kept && row.allSatisfy { plain(base.taking(focus, from: $0)) == plain($0) && plain($0) != plain(base) }
+                covered = covered && row.allSatisfy { art in art.layers.allSatisfy { Coverage.covers($0, canvas: art.ratio) } }
+                // A pattern row is about the pattern, so there it is plain to see.
+                let opacity = focus == .pattern ? 0.3...0.95 : 0...TrialGenerator.patternOpacityCap
+                faint = faint && row.allSatisfy { $0.layers.allSatisfy { $0.material == .image || opacity.contains($0.opacity) } && $0.effects.grain <= 0.3 }
+                budget = budget && row.allSatisfy(TrialGenerator.withinBudget)
+                let images = row.map { renderer.render($0, longEdge: 240)! }
+                for i in images.indices { for j in 0..<i { least[focus] = min(least[focus] ?? 255, difference(images[i], images[j])) } }
+            }
+        }
+        check(kept, "a focused row changes only the settings of its focus")
+        check(covered && faint && budget, "focused rows stay full-bleed and within the stage budget, with patterns plain only in a pattern row")
+        let floors: [VariationFocus: Double] = [.composition: 3, .colour: 1.5, .pattern: 3]
+        for focus in VariationFocus.single {
+            check(least[focus]! > floors[focus]!, String(format: "12 %@ variations all look different (closest pair %.1f of 255, at least %.1f)", focus.rawValue, least[focus]!, floors[focus]!))
+        }
+        // Pattern amount also works above the opacity cap of other pictures.
+        let plainPattern = TrialGenerator.vary(TrialGenerator.compose(pool, style: .vortex, aspect: "Square", seed: 41), only: .pattern, materials: pool, seed: 900, amount: 1)
+        var refined = plainPattern
+        Refinement.apply("pattern", value: 1.5, previous: 1, original: plainPattern, to: &refined)
+        let raised = refined.layers.last!.opacity
+        Refinement.apply("pattern", value: 0.5, previous: 1.5, original: plainPattern, to: &refined)
+        check(raised >= plainPattern.layers.last!.opacity && abs(refined.layers.last!.opacity - plainPattern.layers.last!.opacity / 2) < 0.001, "Pattern amount follows a plain pattern without a jump")
+        var grey = TrialGenerator.compose(pool, style: .flow, aspect: "Square", seed: 77)
+        grey.warp.saturation = 0; grey.effects = Effects()
+        let coloured = (0..<12).map { TrialGenerator.vary(grey, only: .colour, materials: pool, seed: 100 + UInt64($0), amount: 1) }
+        check(coloured.allSatisfy { $0.warp.saturation >= 0.8 }, "colour variations of a greyscale picture are in colour")
+        let photo = pool[0].layer
+        var bare = Artwork(); bare.layers = [photo]
+        let patterned = TrialGenerator.vary(bare, only: .pattern, materials: pool, seed: 5, amount: 1)
+        check(patterned.layers.count == 2 && patterned.layers[0].image === photo.image && patterned.layers[1].material != .image,
+              "a pattern row adds a pattern to a picture without one")
+        check(plain(TrialGenerator.vary(grey, only: .everything, materials: pool, seed: 9, amount: 1.3)) == plain(TrialGenerator.vary(grey, materials: pool, seed: 9, amount: 1.3)),
+              "a row that varies everything uses the ordinary variation")
     }
 }

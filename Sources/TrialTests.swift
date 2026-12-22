@@ -35,11 +35,11 @@ enum TrialTests {
         check(studio.error == nil && studio.trials.count == 36, "a folder creates 36 reviewable previews despite a corrupt RAW")
         check(studio.art == art && studio.selected == selection && studio.revision == revision,
               "making a batch leaves the working canvas, selection and undo history intact")
-        check(CompositionStyle.allCases.allSatisfy { style in (7...8).contains(studio.trials.filter { $0.style == style }.count) },
-              "36 previews explore every composition style evenly")
+        check(CompositionStyle.allCases.allSatisfy { style in studio.trials.filter { $0.style == style }.count == (CompositionStyle.core.contains(style) ? 6 : 2) },
+              "36 previews hold six of each core style and two of each structured style")
         let ordered = studio.trials.sorted { $0.number < $1.number }.map(\.style)
-        check(stride(from: 0, to: 36, by: 6).allSatisfy { Set(ordered[$0..<$0 + 6]).count == CompositionStyle.allCases.count },
-              "every group of six previews explores all styles")
+        check(stride(from: 0, to: 36, by: 6).allSatisfy { Set(ordered[$0..<$0 + 6]).count == 6 && Set(ordered[$0..<$0 + 6]).isSuperset(of: CompositionStyle.core) },
+              "every group of six previews has all five core styles and one structured style")
         check(Set(studio.trials.map { hash($0.thumbnail) }).count == 36, "all 36 generated previews differ")
         check(studio.trials.allSatisfy { $0.art.aspect == "Portrait" && $0.thumbnail.width == 384 && $0.thumbnail.height == 480 },
               "trial thumbnails preserve the chosen canvas shape")
@@ -146,9 +146,9 @@ enum TrialTests {
         let newDirectories = Set(try FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil)).subtracting(oldDirectories)
         check(studio.error == nil && newDirectories.count == 1, "favourites export into a new isolated folder")
         let exported = try FileManager.default.contentsOfDirectory(at: newDirectories.first!, includingPropertiesForKeys: nil)
-        check(exported.count == 3 && exported.contains { $0.lastPathComponent == "Contact sheet.png" },
-              "export contains two favourite PNGs and their contact sheet")
-        for url in exported where url.lastPathComponent != "Contact sheet.png" {
+        check(exported.count == 5 && exported.contains { $0.lastPathComponent == "Contact sheet.png" },
+              "export contains two favourite PNGs, their recipe cards and a contact sheet")
+        for url in exported where url.pathExtension == "png" && url.lastPathComponent != "Contact sheet.png" {
             let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
             check(image.width == 1920 && image.height == 2400, "exported trial has full resolution and correct aspect")
@@ -215,6 +215,41 @@ enum TrialTests {
         }
     }
 
+    /// Solid, opaque sources of different shapes in distinct colours, so masks and fades visibly
+    /// change the result over a garish background.
+    static func solidSources() -> [PreparedMaterial] {
+        [(600, 400, Ink(0, 0.6, 0.2)), (400, 600, Ink(0.85, 0.75, 0.1)), (500, 500, Ink(0.1, 0.2, 0.7)),
+         (800, 200, Ink(0.9, 0.9, 0.9)), (240, 720, Ink(0.05, 0.05, 0.05))].map { w, h, ink in
+            let c = Renderer.canvas(w: w, h: h)!
+            c.setFillColor(ink.cg); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            return PreparedMaterial(Layer(name: "\(w)x\(h)", material: .image, image: SourceImage(c.makeImage()!), sourcePath: "/solid/\(w)x\(h)"))
+        }
+    }
+    /// Plans that together force every geometry, layering and surface stage.
+    static let forcedPlans: [StagePlan] = [
+        StagePlan(geometry: .mirror, layering: .luminosity, colour: .gradientMap, surface: .motionBlur),
+        StagePlan(geometry: .stretch, layering: .fade, colour: .posterize, surface: .zoomBlur),
+        StagePlan(geometry: .mirror, layering: .echo, colour: .paletteSwap, surface: .grain),
+        StagePlan(geometry: .stretch, layering: .blend, surface: .motionBlur)]
+    /// Whether transparency or the background shows. The background shows wherever two renders on
+    /// different backgrounds differ; this needs no colour thresholds, so grain, masks and colour
+    /// treatments can all stay on.
+    static func reveals(_ art: Artwork, render: (Artwork) -> CGImage) -> Bool {
+        func on(_ background: Ink) -> CGImage { var art = art; art.background = background; return render(art) }
+        let image = on(Ink(1, 0, 1)), other = on(Ink(0, 1, 1))
+        let magenta = image.dataProvider!.data! as Data, cyan = other.dataProvider!.data! as Data
+        return magenta.withUnsafeBytes { (m: UnsafeRawBufferPointer) -> Bool in
+            cyan.withUnsafeBytes { (c: UnsafeRawBufferPointer) -> Bool in
+                for y in 0..<image.height { for x in 0..<image.width {
+                    let o = y * image.bytesPerRow + x * 4
+                    if m[o + 3] < 255 || abs(Int(m[o]) - Int(c[o])) > 1 || abs(Int(m[o + 1]) - Int(c[o + 1])) > 1
+                        || abs(Int(m[o + 2]) - Int(c[o + 2])) > 1 { return true }
+                }}
+                return false
+            }
+        }
+    }
+
     /// Generated and varied layers always cover the canvas: no photo edges or background show.
     static func fullBleed(check: (Bool, String) -> Void) throws {
         // Independent of `Coverage`: map the canvas corners through the inverse of the
@@ -243,15 +278,7 @@ enum TrialTests {
         check(abs(Coverage.minimumCoverScale(canvasAspect: 1.4, imageAspect: 1.5, rotation: 0, x: 0, y: 0) - 1) < 1e-9,
               "scale 1 exactly covers the canvas without rotation or offset")
 
-        // Solid, opaque sources of different shapes over a garish background.
-        // Opaque sources in distinct colours, so masks and fades visibly change the result.
-        func solid(_ w: Int, _ h: Int, _ ink: Ink = Ink(0, 0.6, 0.2)) -> PreparedMaterial {
-            let c = Renderer.canvas(w: w, h: h)!
-            c.setFillColor(ink.cg); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            return PreparedMaterial(Layer(name: "\(w)x\(h)", material: .image, image: SourceImage(c.makeImage()!), sourcePath: "/solid/\(w)x\(h)"))
-        }
-        let materials = [solid(600, 400), solid(400, 600, Ink(0.85, 0.75, 0.1)), solid(500, 500, Ink(0.1, 0.2, 0.7)),
-                         solid(800, 200, Ink(0.9, 0.9, 0.9)), solid(240, 720, Ink(0.05, 0.05, 0.05))]
+        let materials = solidSources()
         func covered(_ art: Artwork) -> Bool {
             art.layers.filter(Coverage.applies).allSatisfy { layer in
                 brute(r: art.ratio, k: Coverage.aspect(of: layer, canvas: art.ratio), scale: layer.scale,
@@ -302,30 +329,13 @@ enum TrialTests {
               "generated zoom stays within what a 2400-pixel source supports unless coverage needs more")
         check(!CompositionStyle.allCases.contains { ["Collage", "Weave"].contains($0.rawValue) },
               "no style places shrunken photos over a ground or covers them with a bold pattern")
-        check(CompositionStyle.allCases.allSatisfy { style in TrialGenerator.styles(count: 600, seed: 9).filter { $0 == style }.count == 120 },
+        let long = TrialGenerator.styles(count: 600, seed: 9)
+        check(CompositionStyle.allCases.allSatisfy { style in (CompositionStyle.core.contains(style) ? 100...100 : 33...34).contains(long.filter { $0 == style }.count) },
               "long style sequences stay balanced")
 
         let renderer = Renderer()
-        // The background shows wherever two renders on different backgrounds differ; this needs
-        // no colour thresholds, so grain, masks and colour treatments can all stay on.
-        func pixels(_ art: Artwork, _ background: Ink, edge: Int, bypass: Bool) -> (Data, CGImage) {
-            var art = art; art.background = background
-            let image = renderer.render(art, longEdge: edge, bypass: bypass)!
-            return (image.dataProvider!.data! as Data, image)
-        }
         func reveals(_ art: Artwork, bypass: Bool = false, edge: Int = 160) -> Bool {
-            let (magenta, image) = pixels(art, Ink(1, 0, 1), edge: edge, bypass: bypass)
-            let (cyan, _) = pixels(art, Ink(0, 1, 1), edge: edge, bypass: bypass)
-            return magenta.withUnsafeBytes { (m: UnsafeRawBufferPointer) -> Bool in
-                cyan.withUnsafeBytes { (c: UnsafeRawBufferPointer) -> Bool in
-                    for y in 0..<image.height { for x in 0..<image.width {
-                        let o = y * image.bytesPerRow + x * 4
-                        if m[o + 3] < 255 || abs(Int(m[o]) - Int(c[o])) > 1 || abs(Int(m[o + 1]) - Int(c[o + 1])) > 1
-                            || abs(Int(m[o + 2]) - Int(c[o + 2])) > 1 { return true }
-                    }}
-                    return false
-                }
-            }
+            Self.reveals(art) { renderer.render($0, longEdge: edge, bypass: bypass)! }
         }
         var clean = true
         for (i, base) in composed.enumerated() where i % 18 == 0 {
@@ -334,11 +344,7 @@ enum TrialTests {
         }
         check(clean, "rendered generations and their variations never reveal the background, with or without distortions")
         // Every geometry, layering and surface stage, in every style and shape, off-centre.
-        let forced: [StagePlan] = [
-            StagePlan(geometry: .mirror, layering: .luminosity, colour: .gradientMap, surface: .motionBlur),
-            StagePlan(geometry: .stretch, layering: .fade, colour: .posterize, surface: .zoomBlur),
-            StagePlan(geometry: .mirror, layering: .echo, colour: .paletteSwap, surface: .grain),
-            StagePlan(geometry: .stretch, layering: .blend, surface: .motionBlur)]
+        let forced = forcedPlans
         var stagesClean = true, seen = Set<String>()
         for (k, aspect) in ["Square", "Portrait", "Landscape"].enumerated() {
             for style in CompositionStyle.allCases {
@@ -450,7 +456,7 @@ enum TrialTests {
                 let art = TrialGenerator.compose(materials, style: styles[i], aspect: ["Square", "Portrait", "Landscape"][i % 3], seed: UInt64(seed * 100 + i), plan: plans[i])
                 let names = TrialGenerator.stages(of: art)
                 occurred.formUnion(names)
-                matches = matches && Set(names.map { $0 == "blendWild" ? "blend" : $0 }) == Set(plans[i].names)
+                matches = matches && Set(names.map { $0 == "blendWild" ? "blend" : $0 }) == Set(plans[i].names).subtracting(art.structure.blurs ? ["motionBlur", "zoomBlur"] : [])
                 kept = kept && within(names)
                 // Long chains of bold relatives, also from previews whose colour and distortion
                 // controls were turned to 0: nothing revives and the budget always holds.
@@ -473,7 +479,7 @@ enum TrialTests {
                 }
             }
         }
-        check(matches, "generated recipes contain exactly their planned stages")
+        check(matches, "generated recipes contain exactly their planned stages, except blur over slits and halftone lines")
         check(kept, "generated recipes and long chains of bold variations stay within the intensity budget, with small hue shifts")
         check(!revived, "variations never revive a colour treatment, blur or stretch that a control turned off")
         let every: Set<String> = ["mirror", "stretch", "luminosity", "fade", "echo", "blend", "gradientMap", "paletteSwap", "posterize", "hue", "motionBlur", "zoomBlur", "grain"]

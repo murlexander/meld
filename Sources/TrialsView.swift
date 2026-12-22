@@ -111,7 +111,7 @@ struct TrialsView: View {
 
     private var emptyState: some View {
         VStack(spacing: 14) {
-            if studio.makingTrials { ProgressView(); Text("Finding possibilities in your images…") }
+            if studio.makingTrials { ProgressView(); Text(studio.trialMessage) }
             else if studio.picksOnly {
                 Text("Star a preview to add it to your picks.")
                 Button("Show all previews") { studio.picksOnly = false }.buttonStyle(.bordered)
@@ -202,10 +202,31 @@ private struct TrialCell: View, Equatable {
             Button("Refine") { studio.openTrial(trial.id) }.disabled(busy)
             Button(picked ? "Remove from picks" : "Add to picks") { studio.toggleFavourite(trial.id) }
             Button("Make 12 variations") { studio.makeVariations(of: trial.id) }.disabled(varyDisabled)
+            Menu("Vary only") { FocusButtons(studio: studio, id: trial.id) }.disabled(varyDisabled)
             Divider()
             Button("Copy image") { studio.copyImage(of: trial.id) }.disabled(copying)
         }
     }
+}
+
+/// Menu items for a row of variations that changes one thing. The arrow menus add a header and the
+/// File menu's shortcuts; a preview's own menu can't, because the shortcuts act on the selection.
+struct FocusButtons: View {
+    let studio: Studio
+    let id: UUID?
+    var shortcuts = false
+    var body: some View {
+        if shortcuts { Section("Vary Only") { items } } else { items }
+    }
+    private var items: some View {
+        ForEach(Array(VariationFocus.single.enumerated()), id: \.element) { index, focus in
+            Button(focus.rawValue.capitalized) { if let id { studio.makeVariations(of: id, focus: focus) } }
+                .keyboardShortcut(shortcuts ? KeyboardShortcut(VariationFocus.shortcut(index), modifiers: [.command, .option]) : nil)
+        }
+    }
+}
+extension VariationFocus {
+    static func shortcut(_ index: Int) -> KeyEquivalent { KeyEquivalent(Character("\(index + 1)")) }
 }
 
 /// The window toolbar owns navigation and actions, as in Louppe. It is declared apart from
@@ -250,7 +271,7 @@ private struct TrialsToolbar: View, Equatable {
         var studio: Studio
         var body: some View {
             VStack(spacing: 2) {
-                Text("\(studio.visibleTrials.count) previews · \(studio.favouriteTrials.count) picks")
+                Text("\(counted(studio.visibleTrials.count, "preview")) · \(counted(studio.favouriteTrials.count, "pick"))")
                     .monospacedDigit()
                 HStack(spacing: 6) {
                     if studio.makingTrials || studio.exportingTrials { ProgressView().controlSize(.mini) }
@@ -269,18 +290,20 @@ private struct TrialsToolbar: View, Equatable {
                 Image(systemName: studio.picksOnly ? "star.fill" : "star")
             }
             .toggleStyle(.button).accessibilityLabel("Show picks only")
-            .accessibilityValue("\(studio.favouriteTrials.count) picks")
-            .help(studio.picksOnly ? "Show all previews" : "Show \(studio.favouriteTrials.count) picked previews")
+            .accessibilityValue(counted(studio.favouriteTrials.count, "pick"))
+            .help(studio.picksOnly ? "Show all previews" : "Show \(counted(studio.favouriteTrials.count, "picked preview"))")
         }
     }
     private struct VariationsButton: View {
         var studio: Studio
         var body: some View {
-            Button { if let id = studio.gridSelection { studio.makeVariations(of: id) } } label: {
-                Image(systemName: "square.stack.3d.down.right")
-            }
-            .disabled(!studio.canMakeVariations).accessibilityLabel("Make 12 variations")
-            .help("Make 12 variations of the selected preview (V)")
+            Menu { FocusButtons(studio: studio, id: studio.gridSelection, shortcuts: true) } label: {
+                // The toolbar announces the image's own description, which is "burst" for this symbol,
+                // whatever label the button has.
+                Label { Text("Variations") } icon: { Image(nsImage: NSImage(systemSymbolName: "square.stack.3d.down.right", accessibilityDescription: "Variations")!) }
+            } primaryAction: { if let id = studio.gridSelection { studio.makeVariations(of: id) } }
+            .disabled(!studio.canMakeVariations)
+            .help("Make 12 variations of the selected preview (V). The arrow varies only composition, colour or pattern.")
         }
     }
     private struct GenerateButton: View {
@@ -309,7 +332,7 @@ private struct TrialsToolbar: View, Equatable {
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.circle)
                 .disabled(studio.favouriteTrials.isEmpty || studio.makingTrials || studio.materialsBusy)
-                .accessibilityLabel("Export picks").help("Export \(studio.favouriteTrials.count) picks as PNGs and a contact sheet")
+                .accessibilityLabel("Export picks").help("Export \(counted(studio.favouriteTrials.count, "pick")) as PNGs and a contact sheet")
             }
         }
     }

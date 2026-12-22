@@ -165,8 +165,8 @@ enum PipelineTests {
         check(sawPartial, "previews appear progressively while the rest of the set renders")
         check(studio.error == nil && studio.trials.map(\.number) == Array(1...36), "concurrent previews keep their numbering and order")
         check(Set(studio.trials.map { hash($0.thumbnail) }).count == 36
-              && CompositionStyle.allCases.allSatisfy { style in (7...8).contains(studio.trials.filter { $0.style == style }.count) },
-              "concurrent generation keeps 36 distinct previews with every style evenly represented")
+              && CompositionStyle.allCases.allSatisfy { style in studio.trials.filter { $0.style == style }.count == (CompositionStyle.core.contains(style) ? 6 : 2) },
+              "concurrent generation keeps 36 distinct previews with the planned number of each style")
 
         // Parallel export writes the same pixels as a serial render, in the chosen order.
         let picks = Array(studio.trials.prefix(8).reversed())
@@ -176,12 +176,13 @@ enum PipelineTests {
         let outcome = TrialExporter.write(picks, into: exportFolder, cancelled: { false }) { reported.append($0) }
         check(outcome.failure == nil && outcome.exported.map(\.id) == picks.map(\.id) && reported == Array(1...8),
               "parallel export returns picks in their chosen order with steady progress")
-        let serial = Renderer()
+        // On the export's own memory target: Core Image splits the work differently on another one,
+        // which moves some halftone edge pixels by a few levels.
         var identical = true
         for trial in picks {
             let url = exportFolder.appendingPathComponent("\(trial.title).png")
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let written = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                  let expected = serial.render(trial.art, longEdge: 2400), written.width == expected.width, written.height == expected.height
+                  let expected = Renderer.renderAlone(trial.art, longEdge: 2400), written.width == expected.width, written.height == expected.height
             else { identical = false; continue }
             let difference = meanDifference(rgba(written), rgba(expected))
             if difference.max > 1 { identical = false }
@@ -200,10 +201,10 @@ enum PipelineTests {
         let saved = try FileManager.default.contentsOfDirectory(at: batch, includingPropertiesForKeys: nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let later = try FileManager.default.contentsOfDirectory(at: batch, includingPropertiesForKeys: nil)
-        let titles = Set(studio.trials.map { "\($0.title).png" } + ["Contact sheet.png"])
-        check(studio.trialExportProgress < 36 && saved.count == studio.trialExportProgress + 1 && later.count == saved.count
+        let titles = Set(studio.trials.flatMap { ["\($0.title).png", "\($0.title).recipe.json"] } + ["Contact sheet.png"])
+        check(studio.trialExportProgress < 36 && saved.count == studio.trialExportProgress * 2 + 1 && later.count == saved.count
               && saved.allSatisfy { titles.contains($0.lastPathComponent) },
-              "cancelling a parallel export keeps finished PNGs and their contact sheet with no late writes")
+              "cancelling a parallel export keeps finished PNGs, one recipe card each and the contact sheet, with no late writes")
         let name = batch.lastPathComponent
         check(name.range(of: #"^Meld picks \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} [0-9A-F]{6}$"#, options: .regularExpression) != nil,
               "export folder names use a 24-hour time regardless of the clock setting")

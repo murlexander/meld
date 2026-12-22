@@ -101,8 +101,10 @@ struct RefinementView: View {
                              defaultValue: studio.activeTrial?.original.warp.contrast ?? 1, format: .percent)
                         HStack(spacing: 8) {
                             Button("Reset preview") { studio.resetActiveTrial() }
-                            Button("Variations") { if let id = studio.activeTrialID { studio.makeVariations(of: id) } }
-                                .help("Make 12 variations of this preview, including your adjustments")
+                            Menu("Variations") { FocusButtons(studio: studio, id: studio.activeTrialID, shortcuts: true) } primaryAction: {
+                                if let id = studio.activeTrialID { studio.makeVariations(of: id) }
+                            }.fixedSize()
+                                .help("Make 12 variations of this preview, including your adjustments. The arrow varies only composition, colour or pattern.")
                                 .disabled(!studio.canMakeVariations)
                         }.modifier(StudioButtons())
                     }
@@ -258,17 +260,17 @@ struct RefinementView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTarget) { providers in
+            // Files dropped together are opened together: several recipes make one row.
+            let waiting = DispatchGroup(); var urls: [URL] = []
             for provider in providers {
+                waiting.enter()
                 provider.loadItem(forTypeIdentifier: "public.file-url", options: nil) { item, _ in
-                    let url: URL?
-                    if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
-                    else { url = item as? URL }
-                    guard let url else { return }
-                    DispatchQueue.main.async {
-                        studio.importImages([url])
-                    }
+                    let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? item as? URL
+                    DispatchQueue.main.async { if let url { urls.append(url) }; waiting.leave() }
                 }
-            }; return true
+            }
+            waiting.notify(queue: .main) { studio.importImages(urls) }
+            return true
         }
     }
     @ViewBuilder var layerControls: some View {
@@ -325,14 +327,19 @@ struct RefinementView: View {
             Picker("Shape", selection: Binding(get: { studio.art.aspect }, set: { value in studio.change("aspect") { $0.aspect = value } })) {
                 Text("Square").tag("Square"); Text("Portrait").tag("Portrait"); Text("Landscape").tag("Landscape")
             }
-            HStack(spacing: 6) {
-                ForEach(["Flow", "Vortex", "Blocks"], id: \.self) { name in
-                    Button { studio.preset(name) } label: {
-                        Text(name).frame(maxWidth: .infinity, minHeight: 24)
+            VStack(spacing: 6) {
+                ForEach([["Flow", "Vortex", "Blocks"], ["Halftone", "Slits", "Mosaic"]], id: \.self) { row in
+                    HStack(spacing: 6) {
+                        ForEach(row, id: \.self) { name in
+                            Button { studio.preset(name) } label: {
+                                Text(name).frame(maxWidth: .infinity, minHeight: 24)
+                            }
+                        }
                     }
                 }
             }.modifier(StudioButtons()).controlSize(.large)
             Divider()
+            structureControls
             dial("Wave", value: warpValue(\.wave, "wave"), range: 0...1, defaultValue: 0, format: .percent)
             dial("Twist", value: warpValue(\.twist, "twist"), range: -5...5, defaultValue: 0, format: .decimal)
             dial("Bulge", value: warpValue(\.bulge, "bulge"), range: -0.9...0.9, defaultValue: 0, format: .percent)
@@ -349,7 +356,7 @@ struct RefinementView: View {
             }
             Divider()
             effectControls
-            Button("Reset adjustments") { studio.change("reset-warp") { $0.warp = Warp(); $0.effects = Effects() } }.modifier(StudioButtons()).controlSize(.large)
+            Button("Reset adjustments") { studio.change("reset-warp") { $0.warp = Warp(); $0.effects = Effects(); $0.structure = Structure() } }.modifier(StudioButtons()).controlSize(.large)
         }
     }
     /// Where an image layer shows. The radial centre is shown, not edited.
@@ -375,6 +382,40 @@ struct RefinementView: View {
             dial("Softness", value: layerValue(\.maskSoftness, "mask-softness"), range: 0.01...0.5, defaultValue: 0.2, format: .percent)
             Text("Centre \(Int(layer.maskX * 100))% across, \(Int(layer.maskY * 100))% down").font(.caption).foregroundStyle(.secondary)
         }
+    }
+    /// Halftone, slits or mosaic. Sizes read as a count across the long edge.
+    @ViewBuilder var structureControls: some View {
+        let structure = studio.art.structure
+        Picker("Structure", selection: Binding(get: { studio.art.structure.kind }, set: { kind in
+            let palette = studio.palette
+            studio.change("structure") { if $0.structure.kind != kind { $0.structure = .starting(kind, palette: palette) } }
+        })) { ForEach(StructureKind.allCases, id: \.self) { Text($0.label).tag($0) } }
+        if structure.kind != .none {
+            dial(structure.kind == .slits ? "Strips across" : "Cells across",
+                 value: Binding(get: { 1 / max(0.001, studio.art.structure.cell) }, set: { v in studio.change("structure-cell") { $0.structure.cell = 1 / v } }),
+                 range: 10...80, defaultValue: 1 / Structure.starting(structure.kind, palette: []).cell, format: .number)
+        }
+        switch structure.kind {
+        case .none: EmptyView()
+        case .halftone:
+            Toggle("Lines instead of dots", isOn: Binding(get: { studio.art.structure.lines }, set: { v in studio.change("structure-lines") { $0.structure.lines = v } }))
+            dial("Structure strength", value: structureValue(\.amount, "structure-amount"), range: 0...1, defaultValue: 0.8, format: .percent)
+        case .slits:
+            dial("Reach", value: structureValue(\.reach, "structure-reach"), range: 0...0.5, defaultValue: 0.25, format: .percent)
+        case .mosaic:
+            dial("Cell width", value: structureValue(\.squeeze, "structure-squeeze"), range: 0.2...1, defaultValue: 0.6, format: .percent)
+        }
+        if structure.kind != .none {
+            dial("Structure angle", value: structureValue(\.angle, "structure-angle"), range: -90...90,
+                 defaultValue: Structure.starting(structure.kind, palette: []).angle, format: .degrees)
+        }
+        if structure.kind == .halftone && structure.inks.count == 2 {
+            ForEach(Array(["Ink", "Paper"].enumerated()), id: \.element) { i, name in
+                ColorPicker(name, selection: Binding(get: { studio.art.structure.inks.count == 2 ? studio.art.structure.inks[i].color : .clear },
+                                                     set: { v in studio.change("structure-ink-\(i)") { if $0.structure.inks.count == 2 { $0.structure.inks[i] = Ink(v) } } }), supportsOpacity: false)
+            }
+        }
+        Divider()
     }
     /// Whole-image stages: mirror, colour treatment, blur and grain. Gradient colours are shown, not edited.
     @ViewBuilder var effectControls: some View {
@@ -437,6 +478,9 @@ struct RefinementView: View {
     }
     func effectValue(_ path: WritableKeyPath<Effects, Double>, _ key: String) -> Binding<Double> {
         Binding(get: { studio.art.effects[keyPath: path] }, set: { value in studio.change(key) { $0.effects[keyPath: path] = value } })
+    }
+    func structureValue(_ path: WritableKeyPath<Structure, Double>, _ key: String) -> Binding<Double> {
+        Binding(get: { studio.art.structure[keyPath: path] }, set: { value in studio.change(key) { $0.structure[keyPath: path] = value } })
     }
     func warpValue(_ path: WritableKeyPath<Warp, Double>, _ key: String) -> Binding<Double> {
         Binding(get: { studio.art.warp[keyPath: path] }, set: { value in studio.change(key) { $0.warp[keyPath: path] = value } })
@@ -502,7 +546,7 @@ private struct RefinementToolbar: View, Equatable {
     private struct Title: View {
         var studio: Studio
         var body: some View {
-            Text(studio.activeTrial?.title ?? "Meld").font(.subheadline).foregroundStyle(.secondary)
+            Text(studio.activeTitle ?? "Meld").font(.subheadline).foregroundStyle(.secondary)
         }
     }
     private struct Neighbours: View {

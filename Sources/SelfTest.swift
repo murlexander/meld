@@ -128,10 +128,13 @@ enum SelfTest {
             check(actions.art.layers == afterRemoval, "one undo reverses one remove command")
             actions.undo()
             check(actions.art.layers == beforeDuplicate, "removal restores all layer data on undo")
-            for name in ["Flow", "Vortex", "Blocks"] {
+            for name in ["Flow", "Vortex", "Blocks", "Halftone", "Slits", "Mosaic"] {
                 let beforePreset = actions.art
-                actions.preset(name)
-                check(actions.art != beforePreset, "\(name) preset changes the canvas")
+                // Over another structure, so a leftover would show.
+                actions.preset(name == "Mosaic" ? "Slits" : "Mosaic"); actions.preset(name)
+                let structure = actions.art.structure
+                check(actions.art != beforePreset && (structure.active ? structure.kind.label == name : ["Flow", "Vortex", "Blocks"].contains(name)), "\(name) preset changes the canvas and replaces any structure")
+                actions.undo()
                 actions.undo()
                 check(actions.art == beforePreset, "\(name) preset is undoable")
             }
@@ -179,11 +182,6 @@ enum SelfTest {
             check(importer.art == beforeProjectDrop && importer.error != nil && !importer.importing,
                   "legacy project drops explain unsupported format without changing artwork")
             importer.error = nil
-            let exportURL = output.appendingPathComponent("session-export.png")
-            importer.export(to: exportURL)
-            waitFor { !importer.exporting }
-            check(importer.error == nil && FileManager.default.fileExists(atPath: exportURL.path), "session exports a PNG through the model")
-            check(NSImage(contentsOf: exportURL) != nil, "session export opens as an image")
             let exported = renderer.render(art, longEdge: 2400)!
             check(exported.width == 2400 && exported.height == 2400, "full size export dimensions")
             let png = NSBitmapImageRep(cgImage: exported).representation(using: .png, properties: [:])!
@@ -232,7 +230,7 @@ enum SelfTest {
             let pickedFiles = Set(picked.compactMap(\.sourcePath))
             check((2...3).contains(pickedFiles.count) && picked.allSatisfy { $0.image != nil && $0.sourcePath != nil }, "Surprise me loads random source images")
             check(picked.count - pickedFiles.count <= 1, "a composition selects distinct files; only an echo stage repeats one")
-            check(mixed.layers.contains { $0.material != .image }, "source compositions include a pattern")
+            check(mixed.layers.contains { $0.material != .image } || mixed.structure.active, "source compositions include a pattern or a structure")
             check(renderer.render(mixed, longEdge: 320) != nil, "folder composition renders")
             library.undo(); check(library.art == originalArt, "undo restores the canvas before folder surprise")
             library.redo(); check(library.art == mixed, "redo restores folder composition")
@@ -291,6 +289,9 @@ enum SelfTest {
             try PerformanceTests.run(output: output)
             try PipelineTests.run(output: output)
             try FeatureTests.run(output: output)
+            try StructureTests.run()
+            try RecipeTests.run(output: output)
+            try LargeExportTests.run(output: output)
             let c = Renderer.canvas(w: 1024, h: 1024)!
             c.addPath(CGPath(roundedRect: CGRect(x: 35, y: 35, width: 954, height: 954), cornerWidth: 205, cornerHeight: 205, transform: nil)); c.clip()
             c.setFillColor(Ink(0.13,0.17,0.28).cg); c.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))

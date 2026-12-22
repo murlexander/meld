@@ -8,6 +8,8 @@
 	<string>Meld</string>
 	<key>CFBundleIconFile</key>
 	<string>Meld</string>
+	<key>CFBundleIconName</key>
+	<string>Meld</string>
 	<key>CFBundleIdentifier</key>
 	<string>studio.meld.draft</string>
 	<key>CFBundleName</key>
@@ -15,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.6</string>
+	<string>0.7</string>
 	<key>CFBundleVersion</key>
-	<string>6</string>
+	<string>7</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>

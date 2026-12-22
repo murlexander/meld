@@ -3,14 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Observation
 
-enum Material: String, CaseIterable {
+enum Material: String, CaseIterable, Codable {
     case image, stripes, dots, checker, rings, noise
     var label: String { rawValue.capitalized }
     var symbol: String {
         switch self { case .image: return "photo"; case .stripes: return "line.3.horizontal"; case .dots: return "circle.grid.3x3.fill"; case .checker: return "square.grid.3x3.fill"; case .rings: return "circle.dotted"; case .noise: return "sparkles" }
     }
 }
-enum Blend: String, CaseIterable {
+enum Blend: String, CaseIterable, Codable {
     case normal, multiply, screen, overlay, softLight, hardLight, colorDodge, colorBurn, difference, exclusion, luminosity, color
     var label: String {
         switch self {
@@ -29,25 +29,25 @@ enum Blend: String, CaseIterable {
     }
 }
 /// Where an image layer shows: everywhere, where the layers below are bright or dark, or along a soft fade.
-enum MaskKind: String, CaseIterable {
+enum MaskKind: String, CaseIterable, Codable {
     case none, bright, dark, linear, radial
     var label: String {
         switch self { case .none: return "None"; case .bright: return "Bright areas"; case .dark: return "Dark areas"; case .linear: return "Linear fade"; case .radial: return "Radial fade" }
     }
 }
-enum Symmetry: String, CaseIterable {
+enum Symmetry: String, CaseIterable, Codable {
     case none, vertical, horizontal, both
     var label: String {
         switch self { case .none: return "Off"; case .vertical: return "Left · right"; case .horizontal: return "Top · bottom"; case .both: return "Four ways" }
     }
 }
-enum ColourTreatment: String, CaseIterable {
+enum ColourTreatment: String, CaseIterable, Codable {
     case none, gradientMap, paletteSwap, posterize, hue
     var label: String {
         switch self { case .none: return "None"; case .gradientMap: return "Gradient map"; case .paletteSwap: return "Palette swap"; case .posterize: return "Posterize"; case .hue: return "Hue shift" }
     }
 }
-enum BlurKind: String, CaseIterable {
+enum BlurKind: String, CaseIterable, Codable {
     case none, motion, zoom
     var label: String { self == .none ? "Off" : rawValue.capitalized }
 }
@@ -73,7 +73,22 @@ struct Effects: Equatable {
     var grain = 0.0
     var grainBlend = Blend.softLight
 }
-struct Ink: Equatable {
+extension Effects: Codable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = Effects()
+        symmetry = try c.value(.symmetry, d.symmetry); splitX = try c.value(.splitX, d.splitX); splitY = try c.value(.splitY, d.splitY)
+        colour = try c.value(.colour, d.colour); colourMix = try c.value(.colourMix, d.colourMix); colours = try c.value(.colours, d.colours)
+        levels = try c.value(.levels, d.levels); hue = try c.value(.hue, d.hue)
+        blur = try c.value(.blur, d.blur); blurAmount = try c.value(.blurAmount, d.blurAmount)
+        blurAngle = try c.value(.blurAngle, d.blurAngle); blurMix = try c.value(.blurMix, d.blurMix)
+        grain = try c.value(.grain, d.grain); grainBlend = try c.value(.grainBlend, d.grainBlend)
+    }
+}
+extension KeyedDecodingContainer {
+    /// Recipe cards leave out settings added after they were written; those keep their default.
+    func value<T: Decodable>(_ key: Key, _ fallback: T) throws -> T { try decodeIfPresent(T.self, forKey: key) ?? fallback }
+}
+struct Ink: Equatable, Codable {
     var r: Double; var g: Double; var b: Double
     var color: Color { Color(red: r, green: g, blue: b) }
     var cg: CGColor { CGColor(red: r, green: g, blue: b, alpha: 1) }
@@ -112,6 +127,26 @@ struct Layer: Identifiable, Equatable {
     var ink = Ink(0.17, 0.23, 0.38)
     var paper = Ink(0.95, 0.76, 0.42)
 }
+/// A recipe card stores a layer's settings; its photograph is listed separately.
+extension Layer: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case name, material, visible, opacity, blend, scale, rotation, x, y, frequency, tiles, stretch, stretchAngle
+        case mask, maskPosition, maskSoftness, maskAngle, maskX, maskY, ink, paper
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Layer(name: try c.decode(String.self, forKey: .name), material: try c.decode(Material.self, forKey: .material))
+        name = d.name; material = d.material
+        visible = try c.value(.visible, d.visible); opacity = try c.value(.opacity, d.opacity); blend = try c.value(.blend, d.blend)
+        scale = try c.value(.scale, d.scale); rotation = try c.value(.rotation, d.rotation); x = try c.value(.x, d.x); y = try c.value(.y, d.y)
+        frequency = try c.value(.frequency, d.frequency); tiles = try c.value(.tiles, d.tiles)
+        stretch = try c.value(.stretch, d.stretch); stretchAngle = try c.value(.stretchAngle, d.stretchAngle)
+        mask = try c.value(.mask, d.mask); maskPosition = try c.value(.maskPosition, d.maskPosition)
+        maskSoftness = try c.value(.maskSoftness, d.maskSoftness); maskAngle = try c.value(.maskAngle, d.maskAngle)
+        maskX = try c.value(.maskX, d.maskX); maskY = try c.value(.maskY, d.maskY)
+        ink = try c.value(.ink, d.ink); paper = try c.value(.paper, d.paper)
+    }
+}
 struct Warp: Equatable {
     var wave = 0.0
     var wavelength = 3.0
@@ -123,10 +158,24 @@ struct Warp: Equatable {
     var centerX = 0.5
     var centerY = 0.5
 }
+extension Warp: Codable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = Warp()
+        wave = try c.value(.wave, d.wave); wavelength = try c.value(.wavelength, d.wavelength)
+        twist = try c.value(.twist, d.twist); bulge = try c.value(.bulge, d.bulge); pixel = try c.value(.pixel, d.pixel)
+        saturation = try c.value(.saturation, d.saturation); contrast = try c.value(.contrast, d.contrast)
+        centerX = try c.value(.centerX, d.centerX); centerY = try c.value(.centerY, d.centerY)
+    }
+}
+/// "1 pick", "2 picks".
+func counted(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
+
 struct Artwork: Equatable {
+    static let aspects = ["Square", "Portrait", "Landscape"]
     var layers: [Layer] = [] // bottom to top
     var warp = Warp()
     var effects = Effects()
+    var structure = Structure()
     var aspect = "Square"
     var background = Ink(0.92, 0.9, 0.85)
     var ratio: Double { aspect == "Portrait" ? 0.8 : aspect == "Landscape" ? 1.4 : 1 }
@@ -185,6 +234,8 @@ struct Artwork: Equatable {
     @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Seeds new sets and variations. The benchmark fixes it so its runs repeat the same work.
     @ObservationIgnored var nextSeed: () -> UInt64 = { UInt64.random(in: 0...UInt64.max) }
+    /// Full-size export rendering, which tests replace to make a pick fail.
+    @ObservationIgnored var renderExport: (Artwork, Int) -> CGImage? = Renderer.renderAlone
     @ObservationIgnored private var nextTrialNumber = 1
     @ObservationIgnored private var nextGroupID = 1
     @ObservationIgnored private var setCount = 0
@@ -232,7 +283,8 @@ struct Artwork: Equatable {
     private let queue = DispatchQueue(label: "Meld.render", qos: .userInitiated)
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var previewVisit = 0
-    let renderer = Renderer()
+    /// The 100% view renders at 2400 pixels, where a structure needs more than the usual target.
+    let renderer = Renderer(memoryTarget: 256)
     private let batchRenderer = Renderer()
     /// Exports, copies and drags render full size on a context of their own (`Renderer.renderAlone`).
     private let exportQueue = DispatchQueue(label: "Meld.export", qos: .userInitiated)
@@ -376,6 +428,12 @@ struct Artwork: Equatable {
         guard !urls.isEmpty else { return }
         guard !urls.contains(where: { $0.pathExtension.lowercased() == "meld" }) else {
             error = "Meld project files are no longer supported. Add images or textures instead."
+            return
+        }
+        let recipes = urls.filter { $0.lastPathComponent.lowercased().hasSuffix(".recipe.json") }
+        guard recipes.isEmpty else {
+            openRecipes(recipes)
+            if recipes.count < urls.count { error = "Only the recipes were opened. Add photos on their own." }
             return
         }
         pendingImports += 1; importing = true; status = "Loading images…"
@@ -578,8 +636,9 @@ struct Artwork: Equatable {
         }
     }
     func preset(_ name: String) {
+        let kind = StructureKind(rawValue: name.lowercased()) ?? .none, palette = palette
         change("preset-\(name)") { a in
-            a.warp = Warp()
+            a.warp = Warp(); a.structure = kind == .none ? Structure() : .starting(kind, palette: palette)
             switch name {
             case "Flow": a.warp.wave = 0.32; a.warp.wavelength = 3.2; a.warp.twist = 0.7
             case "Vortex": a.warp.twist = 2.4; a.warp.bulge = 0.35
@@ -675,7 +734,7 @@ struct Artwork: Equatable {
                     guard self.trialJob === task, !task.cancelled else { return }
                     self.makingTrials = false; self.sourceCount = scan.urls.count
                     self.sourceMessage = "\(scan.urls.count) image files, including RAW"
-                    self.trialMessage = "\(produced) previews · \(loadedCount) source images"
+                    self.trialMessage = "\(counted(produced, "preview")) · \(counted(loadedCount, "source image"))"
                     if skipped > 0 { self.trialMessage += " · \(skipped) unreadable skipped" }
                     if scan.unreadableFolders > 0 { self.trialMessage += " · Some folders unavailable" }
                     if produced == 0 { self.error = "The previews couldn’t render. Your previous previews are unchanged." }
@@ -693,7 +752,7 @@ struct Artwork: Equatable {
     func cancelTrials() {
         guard makingTrials else { return }
         trialJob.cancel(); makingTrials = false
-        trialMessage = trialProgress > 0 ? "Stopped at \(trialProgress) previews" : "Generation stopped"
+        trialMessage = trialProgress > 0 ? "Stopped at \(counted(trialProgress, "preview"))" : "Generation stopped"
     }
     private func keepOnlyPicks() {
         trials.removeAll { !favouriteTrials.contains($0.id) }
@@ -762,7 +821,7 @@ struct Artwork: Equatable {
 
     /// Twelve close relatives of one preview, added as a new row without decoding anything.
     var canMakeVariations: Bool { commandTarget != nil && !materialsBusy && !makingTrials && !exportingTrials }
-    func makeVariations(of id: UUID, count: Int = 12) {
+    func makeVariations(of id: UUID, count: Int = 12, focus: VariationFocus = .everything) {
         guard !materialsBusy, !makingTrials, !exportingTrials else { return }
         storeActiveTrial()
         guard let base = trials.first(where: { $0.id == id }) else { return }
@@ -770,7 +829,7 @@ struct Artwork: Equatable {
         let count = min(48, max(1, count))
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
         makingTrials = true; trialProgress = 0; trialMessage = "Making variations of \(base.title)…"
-        let group = TrialGroup(id: nextGroupID, title: "Variations of \(base.title)")
+        let group = TrialGroup(id: nextGroupID, title: focus.title(base.title))
         nextGroupID += 1
         // The session's decoded images are the material pool; nothing is read from disk.
         var seen = Set<ObjectIdentifier>(), layers: [Layer] = []
@@ -790,7 +849,7 @@ struct Artwork: Equatable {
                 return autoreleasepool {
                     // The row runs from close relatives to bolder ones.
                     let amount = 0.6 + 1.2 * Double(i) / Double(max(1, count - 1))
-                    let varied = TrialGenerator.vary(art, materials: materials, seed: seed &+ UInt64(i + 1), amount: amount)
+                    let varied = TrialGenerator.vary(art, only: focus, materials: materials, seed: seed &+ UInt64(i + 1), amount: amount)
                     guard let image = renderer.render(varied, longEdge: 480) else { return nil }
                     return Trial(number: 0, style: style, art: varied, thumbnail: image)
                 }
@@ -808,9 +867,66 @@ struct Artwork: Equatable {
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
                 self.makingTrials = false
-                self.trialMessage = "\(produced) variations of \(base.title)"
+                self.trialMessage = "\(counted(produced, (focus == .everything ? "" : focus.rawValue + " ") + "variation")) of \(base.title)"
                 if produced == 0 { self.error = "The variations couldn’t render. Your previews are unchanged." }
                 self.status = self.trialMessage
+            }
+        }
+    }
+
+    func openRecipePanel() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = true
+        panel.message = "Choose recipes that Meld exported beside its PNGs"
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window) { [weak self] response in
+                if response == .OK { self?.openRecipes(panel.urls) }
+            }
+        } else if panel.runModal() == .OK { openRecipes(panel.urls) }
+    }
+    var canOpenRecipes: Bool { !materialsBusy && !makingTrials && !exportingTrials }
+    /// Opens exported recipes as a new row of picks, so a new set keeps them. Each photograph is
+    /// read again and must be the file the recipe was made from; other recipes are refused.
+    func openRecipes(_ urls: [URL]) {
+        guard canOpenRecipes, !urls.isEmpty else { return }
+        storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false
+        trialJob.cancel(); let task = CancellableJob(); trialJob = task
+        makingTrials = true; trialProgress = 0; trialMessage = "Opening recipes…"
+        let group = TrialGroup(id: nextGroupID, title: "Recipes"), folder = sourceFolder
+        nextGroupID += 1
+        trialsQueue.async { [weak self] in
+            guard let self else { return }
+            let renderer = self.batchRenderer, reader = RecipeReader(folder: folder, cancelled: { task.cancelled })
+            defer { renderer.context.clearCaches() }
+            var opened = 0, problems: [String] = [], differs = false
+            for url in urls {
+                if task.cancelled { return }
+                do {
+                    let (trial, app) = try autoreleasepool { () -> (Trial, RecipeCard.App) in
+                        let card = try RecipeCard(contentsOf: url), art = try reader.artwork(card)
+                        guard let image = renderer.render(art, longEdge: 480) else { throw CocoaError(.fileReadUnknown) }
+                        return (Trial(number: 0, style: card.style, art: art, thumbnail: image), card.app)
+                    }
+                    if app.renderer != RecipeCard.currentRenderer || app.macOS != RecipeCard.currentApp.macOS { differs = true }
+                    opened += 1; let first = opened == 1
+                    DispatchQueue.main.async {
+                        guard self.trialJob === task, !task.cancelled else { return }
+                        if first { self.groups.insert(group, at: 0) }
+                        self.append(trial, to: group); self.favouriteTrials.insert(trial.id)
+                        self.trialMessage = "Opening recipes · \(self.trialProgress) of \(urls.count)"
+                    }
+                } catch { problems.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            DispatchQueue.main.async {
+                guard self.trialJob === task, !task.cancelled else { return }
+                self.makingTrials = false
+                self.trialMessage = "Opened \(counted(opened, "recipe"))"
+                if differs { self.trialMessage += " · made on another version, may look slightly different" }
+                self.status = self.trialMessage
+                if !problems.isEmpty {
+                    self.error = "Couldn’t open \(problems.count) of \(counted(urls.count, "recipe")).\n" + problems.prefix(3).joined(separator: "\n")
+                }
+                if self.trials.isEmpty { self.stage = .material }
             }
         }
     }
@@ -909,6 +1025,8 @@ struct Artwork: Equatable {
         surpriseRevision += 1; status = trial.title
     }
     var activeTrial: Trial? { trials.first { $0.id == activeTrialID } }
+    /// The open preview's title with its current, not yet stored, adjustments.
+    var activeTitle: String? { activeTrial.map { var trial = $0; trial.art = art; return trial.title } }
     func setRefinement(_ key: String, value: Double) {
         guard let original = activeTrial?.original, value.isFinite, ["distortion", "pattern", "colour"].contains(key) else { return }
         let previous = key == "distortion" ? refinement.distortion : key == "colour" ? refinement.colour : refinement.pattern
@@ -939,20 +1057,29 @@ struct Artwork: Equatable {
             }
         }
     }
+    /// The size last chosen in an export panel.
+    @ObservationIgnored private(set) lazy var exportSize = (restoreSource ? ExportSize(rawValue: UserDefaults.standard.integer(forKey: "export.size")) : nil) ?? .standard
+    private func rememberExportSize(_ popup: NSPopUpButton) -> ExportSize {
+        exportSize = ExportSize.allCases[popup.indexOfSelectedItem]
+        if restoreSource { UserDefaults.standard.set(exportSize.rawValue, forKey: "export.size") }
+        return exportSize
+    }
     func exportTrials() {
         storeActiveTrial()
         let chosen = trials.filter { favouriteTrials.contains($0.id) }
         guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.canCreateDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "Export picks"
-        panel.message = "Export \(chosen.count) PNGs and a contact sheet into a new folder"
+        panel.message = "Export \(chosen.count) PNGs with their recipes and a contact sheet into a new folder"
+        let picker = ExportSize.picker(selected: exportSize)
+        panel.accessoryView = picker.view; panel.isAccessoryViewDisclosed = true
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             panel.beginSheetModal(for: window) { [weak self] response in
-                if response == .OK, let folder = panel.url { self?.exportTrials(chosen, to: folder) }
+                if let self, response == .OK, let folder = panel.url { self.exportTrials(chosen, to: folder, size: self.rememberExportSize(picker.popup)) }
             }
-        } else if panel.runModal() == .OK, let folder = panel.url { exportTrials(chosen, to: folder) }
+        } else if panel.runModal() == .OK, let folder = panel.url { exportTrials(chosen, to: folder, size: rememberExportSize(picker.popup)) }
     }
-    func exportTrials(_ chosen: [Trial], to parent: URL) {
+    func exportTrials(_ chosen: [Trial], to parent: URL, size: ExportSize = .standard) {
         guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
         let task = CancellableJob(); trialExportJob = task
         exportingTrials = true; trialExportProgress = 0; trialExportTotal = chosen.count
@@ -962,28 +1089,35 @@ struct Artwork: Equatable {
             // A fixed locale keeps the 24-hour folder name regardless of the user's clock setting.
             formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
             let folder = parent.appendingPathComponent("Meld picks \(formatter.string(from: Date())) \(UUID().uuidString.prefix(6))", isDirectory: true)
-            var completed = 0
+            var outcome = TrialExporter.Outcome()
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
                 // A few picks render and encode at once; the contact sheet keeps their chosen order.
-                let outcome = TrialExporter.write(chosen, into: folder, cancelled: { task.cancelled }) { progress in
+                outcome = TrialExporter.write(chosen, into: folder, size: size, render: self.renderExport, cancelled: { task.cancelled }) { progress in
                     DispatchQueue.main.async { self.trialExportProgress = progress }
                 }
-                let exported = outcome.exported
-                completed = exported.count
                 if let failure = outcome.failure { throw failure }
-                if completed > 0, let contact = TrialGenerator.contactSheet(exported) {
-                    try contact.write(to: folder.appendingPathComponent("Contact sheet.png"), options: .withoutOverwriting)
-                }
+                if let contact = TrialGenerator.contactSheet(outcome.exported) { try TrialExporter.save(contact, to: folder.appendingPathComponent("Contact sheet.png")) }
+                let completed = outcome.exported.count, large = size == .large ? completed - outcome.unavailable.count : 0
                 DispatchQueue.main.async {
                     self.exportingTrials = false
-                    self.status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(completed) preview\(completed == 1 ? "" : "s") in \(folder.lastPathComponent)"
+                    var status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(counted(completed, "preview"))"
+                    if large > 0 { status += "\(large < completed ? ", \(large)" : "") at \(size.rawValue) px" }
+                    status += " in \(folder.lastPathComponent)"
+                    if outcome.enlarged > 0 { status += " · \(outcome.enlarged) \(outcome.enlarged == 1 ? "is" : "are") enlarged beyond the photos’ own pixels" }
+                    if outcome.lockedRecipes > 0 {
+                        status += " · \(outcome.lockedRecipes) recipe\(outcome.lockedRecipes == 1 ? "" : "s") can’t be reopened because the photos changed"
+                    }
+                    self.status = status
                     self.trialMessage = self.status
+                    if let problems = outcome.problems { self.error = problems }
                 }
             } catch {
                 DispatchQueue.main.async {
                     self.exportingTrials = false
-                    self.error = "Couldn’t finish exporting picks: \(error.localizedDescription). \(completed) PNGs were saved in \(folder.lastPathComponent)."
+                    let saved = outcome.exported.count, reason = error.localizedDescription
+                    self.error = "Couldn’t finish exporting picks: \(reason)\(reason.hasSuffix(".") ? "" : ".") \(counted(saved, "PNG")) \(saved == 1 ? "was" : "were") saved in \(folder.lastPathComponent)."
+                        + (outcome.problems.map { " " + $0 } ?? "")
                 }
             }
         }
@@ -991,26 +1125,37 @@ struct Artwork: Equatable {
     func cancelTrialExport() { trialExportJob.cancel() }
     func export() {
         let p = NSSavePanel(); p.allowedContentTypes = [.png]
-        p.nameFieldStringValue = "Meld \(activeTrial?.title ?? "image").png"
-        p.message = "Export this preview as a PNG (2400 pixels on the longest side)"
+        p.nameFieldStringValue = "Meld \(activeTitle ?? "image").png"
+        p.message = "Export this preview as a PNG with its recipe"
+        let picker = ExportSize.picker(selected: exportSize)
+        p.accessoryView = picker.view
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             p.beginSheetModal(for: window) { [weak self] response in
-                if response == .OK, let url = p.url { self?.export(to: url) }
+                if let self, response == .OK, let url = p.url { self.export(to: url, size: self.rememberExportSize(picker.popup)) }
             }
-        } else if p.runModal() == .OK, let url = p.url { export(to: url) }
+        } else if p.runModal() == .OK, let url = p.url { export(to: url, size: rememberExportSize(picker.popup)) }
     }
-    func export(to url: URL) {
-        guard !exporting else { return }
-        exporting = true; let snapshot = art
+    func export(to url: URL, size: ExportSize = .standard) {
+        guard !exporting, var trial = activeTrial else { return }
+        trial.art = art
+        // The save panel asked about this PNG only if it was already there.
+        let snapshot = trial, replacing = FileManager.default.fileExists(atPath: url.path), render = renderExport
+        exporting = true
         exportQueue.async { [weak self] in
             guard let self else { return }
             do {
-                try autoreleasepool {
-                    guard let cg = Renderer.renderAlone(snapshot, longEdge: 2400),
-                          let data = PNGExport.data(cg) else { throw CocoaError(.fileWriteUnknown) }
-                    try data.write(to: url, options: .atomic)
+                let written = try autoreleasepool { try TrialExporter.write(snapshot, to: url, size: size, replacing: replacing, render: render, cancelled: { false })! }
+                DispatchQueue.main.async {
+                    self.exporting = false
+                    let renamed = written.unavailable == nil && written.url.lastPathComponent != url.lastPathComponent
+                    self.status = "Exported \(written.url.lastPathComponent)"
+                        + (renamed ? ", because \(RecipeCard.url(beside: url).lastPathComponent) already exists" : "")
+                        + (written.enlarged ? " at \(size.rawValue) px · enlarged beyond the photos’ own pixels" : "")
+                        + (written.card.canReopen ? "" : " · its recipe can’t be reopened because the photos changed")
+                    if let name = written.unavailable {
+                        self.error = "This picture was saved at 2400 px as \(written.url.lastPathComponent), because a photo changed or can’t be read: \(name)."
+                    }
                 }
-                DispatchQueue.main.async { self.exporting = false; self.status = "Exported \(url.lastPathComponent)" }
             } catch { DispatchQueue.main.async { self.exporting = false; self.error = "Couldn’t export: \(error.localizedDescription)" } }
         }
     }

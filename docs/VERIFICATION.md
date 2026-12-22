@@ -1,6 +1,49 @@
 # Verification
 
-## Version 0.6 — 30 October 2026
+## Version 0.7, 22 December 2026
+
+All 472 rendering and session checks passed on the optimized build. The 0.6 code passed 341. The new checks cover recipe cards, 4800-pixel exports, focused variations, the three new styles, and the fixes from two reviews (below). Each code commit was built and passed the self-test on its own. Source files were only read.
+
+**Unchanged output.** A build of the 0.6 code (ac12cbc) and the 0.7 build rendered the same seeds from both photo folders: the five core styles at 480 and 2400 pixels, and default variations. All 585 images from each folder were byte-identical and every recipe matched. Only the style mix of a set of 36 differs, because Halftone, Slits and Mosaic take two places each.
+
+**4800-pixel exports.** No style left transparent or background pixels. An export differs from its preview by 0.2 to 5.8 of 255 on average, and fine lines have 2.5 times the contrast of an enlarged 2400-pixel export. Pictures reopened from their recipe cards exported with no difference. Renders above 2400 pixels need a 1024 MB Core Image memory target: smaller targets made some renders fail, and none of 700 failed at this one.
+
+**New styles.** The table gives average differences out of 255. The self-test requires at least 8 from every other style and 2.5 from the same picture without the structure. Mosaic keeps the average colour of each area, so its second figure is low.
+
+| Style | From the nearest other style | From the same picture without it | 480 against 2400 pixels |
+| --- | ---: | ---: | ---: |
+| Halftone | 40.5 | 37.0 | 6.1 |
+| Slits | 43.7 | 36.7 | 2.1 |
+| Mosaic | 21.2 | 3.0 | 0.6 |
+
+**Focused variations.** The closest two pictures in a row differ by 5.9 for composition, 4.4 for colour and 4.6 for pattern. The self-test requires 3.0, 1.5 and 3.0. Pattern was 1.5 before its patterns were made plain. With real photos from both folders, the closest pair in a pattern row differed by at least 5.2 in every style.
+
+**Fixes after review.** 21 of the fixes were undone one at a time in a copy of the code, and the self-test failed each time.
+
+- Slits added by hand to other styles failed to render at 2400 pixels in 30 of 180 recipes, and a mosaic in 1 of 180. With a 256 MB memory target none of 540 failed.
+- Damaged recipe cards that crashed or hung Meld are refused. 5,448 generated, varied and slider-extreme recipes pass the same range check.
+- A pick that can't be rendered, a full disk, an existing recipe card and a repeated 2400-pixel fallback are each covered by a check.
+- The parallel export check was unreliable: it compared a halftone with a render on another memory target, where some edge pixels differ. It now uses the export's own target.
+- The second check of each photo's size and date, after decoding, has no test. A photo would have to change during the decode.
+
+`Meld --benchmark` on the same Mac, 0.6 and 0.7 builds run in turn, before the review fixes. Each figure is the median of three rounds of three runs. Other work was running, and each run samples photos at random.
+
+| Operation | Fuji 0.6 | Fuji 0.7 | Canada 0.6 | Canada 0.7 |
+| --- | ---: | ---: | ---: | ---: |
+| First preview | 350 ms | 337 ms | 135 ms | 131 ms |
+| All 36 previews | 1597 ms | 1318 ms | 453 ms | 438 ms |
+| Open a preview | 36 ms | 29 ms | 29 ms | 22 ms |
+| Export one picture | 81 ms | 134 ms | 89 ms | 91 ms |
+| Export 6 picks and contact sheet | 414 ms | 417 ms | 406 ms | 374 ms |
+| 12 variations | 39 ms | 36 ms | 37 ms | 35 ms |
+| Export 6 picks at 4800 pixels | none | 6358 ms | none | 2434 ms |
+| Peak memory footprint | 1385 MB | 3284 MB | 944 MB | 2115 MB |
+
+The two sets of 36 contain different styles, so their times don't compare the same work. Exporting one Fuji picture takes about 50 ms longer because Meld hashes each source photo for the recipe card. The higher peak comes from the 4800-pixel exports in the 0.7 benchmark. The highest peak in any benchmark was 3346 MB. After the review fixes, three more rounds peaked at 3283 to 3287 MB (Fuji) and 2112 to 2118 MB (Canada), with times within the usual variation.
+
+The interface was checked with `--ui-snapshot`: the Variations menu button, the smallest window, colour variations, the export size menu, refinement and the structure controls (also in the smallest window), with dark versions of most. Some inspector labels are black in the dark snapshots. That comes from switching appearance offscreen, and a live window shows them correctly. The arrow menu's header and shortcuts and the Variations button's accessibility label were read from the offscreen window's controls. Dropping files on a live window, live pointer and menu interaction, the save panels, Liquid Glass and reopening a card on another Mac were not checked.
+
+## Version 0.6, 30 October 2026
 
 298 rendering and session checks passed on the merged optimized build: the 224 earlier checks, 20 for the concurrent pipeline (below) and 54 for the 0.6 workflow. Product checks cover kept picks across sets and unique numbering, grid order, keyboard selection across rows and clamped columns, F/D picks, hidden-selection recovery, previous/next in refinement (including with Picks shown and after unpicking the open preview), thumbnail sizes without touching saved preferences, Values and Notan studies that never change the artwork, palette extraction and hex values, variations (12 distinct, same recipe and shape, from refined adjustments, reproducible by seed, made with the source folder disconnected, cancellable), unique export names across rows, Copy Image on a private pasteboard, and drag-out files at 2400 pixels.
 
@@ -18,7 +61,7 @@ Baseline before both changes: 1.07 s, 4.75 s and 1.64 s on the Fuji folder at a 
 
 The interface was checked with `--ui-snapshot` in light and dark appearance: source selection, a grid with two rows, a variations row, refinement with palette and View control, and Notan. An independent code review found no high-severity issues; its seven medium/low findings (hidden selections driving commands, F/D/V with Caps Lock or a Russian layout, navigation resetting panels, scroll-to-selection, column counting with scrollers, Esc while renaming a layer, ⌘+ without Shift) were fixed. Live pointer, drag-and-drop into other apps, and menu interaction were not exercised; snapshots don't render Liquid Glass.
 
-## Performance update — 30 October 2026
+## Performance update, 30 October 2026
 
 All 244 rendering and session checks passed on the optimized build, and 256 with the public Nikon NEF fixture (`MELD_RAW_FIXTURE`). The 224 earlier checks are unchanged; 20 new checks and waits cover the concurrent pipeline. Recipes, seeds, 480-pixel previews, 2400-pixel PNG exports, contact sheets, cancellation and late-callback guarantees are unchanged. Source files were only read.
 
@@ -51,7 +94,7 @@ Where the time went before: decoding was about 85% of generating 36 previews. A 
 - **Decoding** now runs three at a time, ahead of rendering (`Sources/Pipeline.swift`). The pool keeps sampled order: each group gets exactly the first 3, 5, 7… usable candidates, as a one-at-a-time decode would. No more than 12 decodes succeed, and unreadable files are counted as before.
 - **Previews** render three at a time on the shared batch context and are delivered in number order. The first group of six still appears early, and the first result still clears the previous set.
 - **Batch export** encodes up to four PNGs at a time with ImageIO (same bytes as `NSBitmapImageRep`), while their 2400-pixel renders take turns. The Flow displacement map is enlarged by Core Image instead of a CPU-side 2400-pixel copy (35 ms and 23 MB per export; mean difference about 1/255). Cancellation still stops new work and is checked before encoding and before writing.
-- The export folder name sets `en_US_POSIX`, so a 12-hour clock setting no longer produces names like “5.34.34 PM”.
+- The export folder name sets `en_US_POSIX`, so a 12-hour clock setting no longer produces names like "5.34.34 PM".
 
 New checks: ordered delivery and stopping of concurrent work; the ordered, bounded material pool with unreadable files; cancelled gathering; tiled-preview footprint; tile layout at both sizes; full-size wave map; progressive, numbered, distinct and balanced concurrent previews; parallel export identical to serial rendering (max one level per channel) in chosen order; mid-batch export cancellation with no late writes; and 24-hour folder names.
 
@@ -67,7 +110,7 @@ Tried and not kept:
 
 Profiling helpers and logs are in `/private/tmp/meld-perf-prof/`; the NEF fixture was downloaded to `/private/tmp/meld-perf-raw-fixture/` only. The GUI was not launched or installed.
 
-## Performance update — 7 October 2026
+## Performance update, 7 October 2026
 
 236 rendering and session checks passed on the final local build, including the public Nikon NEF fixture and 40 additional checks/waits covering the performance changes. The original 196 checks continue to pass. Product code was built with the normal optimized arm64 build. The temporary signed bundle passes strict signature verification, and its executable hash matches the local `Meld.app`. Finder/iCloud can reattach metadata to the local app after a successful verification; the signed staging copy printed by `build.sh` stays outside that directory. The installed app and running session were not replaced or restarted.
 
@@ -95,9 +138,9 @@ Synthetic and RAW contact sheets were visually inspected. Desktop inspection was
 
 The build script now verifies the staged signature and removes leftover Finder/resource-fork metadata from the generated local app copy. Finder/iCloud reattached metadata during verification, so this cleanup is not a persistent fix for cloud-managed directories. Use the signed staging copy printed by the build script when verifying or distributing the app.
 
-## Automatic playground — version 0.5, 7 October 2026
+## Automatic playground, version 0.5, 7 October 2026
 
-196 rendering and session checks passed with the real Nikon NEF fixture enabled. The default session now follows source folder → 36 previews → refine and export picks. The gallery occupies the main window. Refinement offers distortion, pattern amount, colour, and contrast; the existing layer workspace is available through More controls. The established native toolbar, teal accent, and floating zoom controls remain.
+196 rendering and session checks passed with the real Nikon NEF fixture enabled. The default session now goes from source folder to 36 previews, then to refining and exporting picks. The gallery occupies the main window. Refinement offers distortion, pattern amount, colour, and contrast; the existing layer workspace is available through More controls. The established native toolbar, teal accent, and floating zoom controls remain.
 
 - A session starts at source selection without a sample canvas. The remembered source is not scanned until requested. Square, portrait, and landscape are available before generation.
 - All 36 previews are distinct, with six of each composition style. Recursive folders, corrupt-file handling, unchanged source bytes, and a real Nikon NEF-only batch are covered.
@@ -119,11 +162,11 @@ The current live smoke pass, when desktop inspection is available:
 5. Generate a new set, stop partway, and refine a completed preview.
 6. Check More controls, inspector recovery, zoom, and light/dark appearance.
 
-## Earlier verification — 6 October 2026
+## Earlier verification, 6 October 2026
 
 The earlier audit passed 139 rendering and session checks, including a real Nikon NEF fixture. After adopting option 5, the standard rendering and session suite was rerun successfully; the optional real-RAW fixture was not repeated for this layout change. Fixtures and generated output are not bundled or committed.
 
-## Generator update — version 0.4
+## Generator update, version 0.4
 
 178 checks passed with the real Nikon NEF fixture enabled. The generated 24-image contact sheets were inspected for composition variety using both synthetic material and a RAW-only source folder.
 

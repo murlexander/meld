@@ -205,40 +205,122 @@ enum TrialExporter {
     struct Outcome {
         /// Written trials in their chosen order, with thumbnails from the exported pixels.
         var exported: [Trial] = []
+        /// Recipe cards that can't be opened again, because their photographs changed before the export.
+        var lockedRecipes = 0
+        /// Large exports that enlarge a photograph beyond its own pixels.
+        var enlarged = 0
+        /// The photograph that kept each reduced pick at 2400 pixels.
+        var unavailable: [String] = []
+        /// Titles of picks that could not be rendered; the others are still exported.
+        var skipped: [String] = []
+        /// A file that could not be written, which stops the export.
         var failure: Error?
+
+        /// What the user should know about picks that were not saved as asked, or nil.
+        var problems: String? {
+            func names(_ all: [String]) -> String { all.prefix(3).joined(separator: ", ") + (all.count > 3 ? " and \(all.count - 3) more" : "") }
+            var parts: [String] = []
+            if !unavailable.isEmpty {
+                parts.append("\(unavailable.count) of \(counted(exported.count, "pick")) \(unavailable.count == 1 ? "was" : "were") saved at 2400 px because the photos changed or can’t be read: \(names(Set(unavailable).sorted())).")
+            }
+            if !skipped.isEmpty { parts.append("\(counted(skipped.count, "pick")) couldn’t be rendered and \(skipped.count == 1 ? "was" : "were") skipped: \(names(skipped)).") }
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
+        }
+    }
+    struct RenderFailure: LocalizedError { var errorDescription: String? { "The picture couldn’t be rendered." } }
+    struct Written {
+        let image: CGImage, card: RecipeCard, url: URL
+        let unavailable: String?
+        var enlarged: Bool { image.width > 2400 || image.height > 2400 ? card.output.detail! < 1 : false }
     }
 
-    /// Renders and writes 2400-pixel PNGs a few at a time. Cancellation stops new work
-    /// and is checked again before encoding and writing; finished files are kept.
-    static func write(_ chosen: [Trial], into folder: URL, width: Int = 3,
-                      cancelled: () -> Bool, progress: (Int) -> Void) -> Outcome {
+    /// Renders and writes PNGs with their recipe cards. Cancellation stops new work and is
+    /// checked again before encoding and writing; finished files are kept.
+    static func write(_ chosen: [Trial], into folder: URL, size: ExportSize = .standard,
+                      render: @escaping (Artwork, Int) -> CGImage? = Renderer.renderAlone, cancelled: () -> Bool, progress: (Int) -> Void) -> Outcome {
         var outcome = Outcome()
         // Encoding overlaps the next render; three lanes keep the GPU busy. Renders take
         // turns: each concurrent GPU render grew the retained footprint by about 250 MB.
-        let renderLane = NSLock()
-        Concurrent.ordered(chosen.count, width: width, stop: { cancelled() || outcome.failure != nil }) { i -> Result<Trial?, Error> in
-            Result { try autoreleasepool { try export(chosen[i], into: folder, renderLane: renderLane, cancelled: cancelled) } }
-        } deliver: { _, result in
+        // Large exports hold up to three full-size photographs each, so they run one at a time.
+        let renderLane = NSLock(), hashes = SourceHashes()
+        Concurrent.ordered(chosen.count, width: size == .standard ? 3 : 1, stop: { cancelled() || outcome.failure != nil }) { i -> Result<(Trial, Written)?, Error> in
+            Result { try autoreleasepool {
+                let trial = chosen[i]
+                guard let written = try write(trial, to: folder.appendingPathComponent("\(trial.title).png"), size: size, replacing: false,
+                                              render: render, renderLane: renderLane, hashes: hashes, cancelled: cancelled) else { return nil }
+                return (thumbnailed(trial, from: written.image), written)
+            } }
+        } deliver: { i, result in
             switch result {
-            case .success(let trial?): outcome.exported.append(trial); progress(outcome.exported.count)
+            case .success(let (trial, written)?):
+                outcome.exported.append(trial); progress(outcome.exported.count)
+                if !written.card.canReopen { outcome.lockedRecipes += 1 }
+                if written.enlarged { outcome.enlarged += 1 }
+                if let name = written.unavailable { outcome.unavailable.append(name) }
             case .success(nil): break
+            case .failure(is RenderFailure): outcome.skipped.append(chosen[i].title)
             case .failure(let error): if outcome.failure == nil { outcome.failure = error }
             }
         }
         return outcome
     }
 
-    private static func export(_ trial: Trial, into folder: URL, renderLane: NSLock,
-                               cancelled: () -> Bool) throws -> Trial? {
+    /// Writes one PNG and its recipe card. A large export whose photographs changed or can't be
+    /// read is saved at 2400 pixels from memory, with the size in its name. `replacing` means the
+    /// user agreed to replace the PNG, and with it its card; otherwise neither file is ever
+    /// overwritten, and the pair takes the next free name. Returns nil if cancelled.
+    static func write(_ trial: Trial, to url: URL, size: ExportSize, replacing: Bool, render: (Artwork, Int) -> CGImage? = Renderer.renderAlone,
+                      renderLane: NSLock = NSLock(), hashes: SourceHashes = SourceHashes(), cancelled: () -> Bool) throws -> Written? {
         if cancelled() { return nil }
+        var edge = size.rawValue, unavailable: String?
         renderLane.lock()
-        let rendered = Renderer.renderAlone(trial.art, longEdge: 2400)
+        // Full-size photographs are released here, before the PNG is compressed.
+        let rendered: (image: CGImage, detail: Double)? = autoreleasepool {
+            var source = trial.art
+            if size == .large {
+                do { source = try LargeExport.prepare(source, edge: edge, cancelled: cancelled) }
+                catch LargeExport.Problem.unavailable(let name) { unavailable = name; edge = ExportSize.standard.rawValue }
+                catch { return nil }
+                if cancelled() { return nil }
+            }
+            return render(source, edge).map { ($0, LargeExport.detail(source, edge: edge)) }
+        }
         renderLane.unlock()
-        guard let cg = rendered else { throw CocoaError(.fileWriteUnknown) }
         if cancelled() { return nil }
-        guard let png = PNGExport.data(cg) else { throw CocoaError(.fileWriteUnknown) }
+        guard let rendered, let png = PNGExport.data(rendered.image) else { throw RenderFailure() }
         if cancelled() { return nil }
-        try png.write(to: folder.appendingPathComponent("\(trial.title).png"), options: .withoutOverwriting)
+        var target = url
+        let replacing = replacing && unavailable == nil // Nobody chose the reduced name in a save panel.
+        if unavailable != nil { target = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent) (2400 px).png") }
+        if !replacing { target = freeName(target) }
+        try save(png, to: target, replacing: replacing)
+        // The card follows its PNG with no cancellation check between them.
+        let output = RecipeCard.Output(file: target.lastPathComponent, width: rendered.image.width, height: rendered.image.height,
+                                       detail: (rendered.detail * 1000).rounded() / 1000)
+        let card = RecipeCard(trial, output: output, hashes: hashes)
+        try save(card.data(), to: RecipeCard.url(beside: target), replacing: replacing)
+        return Written(image: rendered.image, card: card, url: target, unavailable: unavailable)
+    }
+    /// `url`, or the first of `name 2.png`, `name 3.png` … that has neither a PNG nor a card.
+    static func freeName(_ url: URL) -> URL {
+        let folder = url.deletingLastPathComponent(), name = url.deletingPathExtension().lastPathComponent
+        var target = url, number = 2
+        while [target, RecipeCard.url(beside: target)].contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            target = folder.appendingPathComponent("\(name) \(number).\(url.pathExtension)"); number += 1
+        }
+        return target
+    }
+    /// Writes a new file, or one the user agreed to replace. A failed write, for example on a full
+    /// disk, leaves no partial file.
+    static func save(_ data: Data, to url: URL, replacing: Bool = false) throws {
+        do { try data.write(to: url, options: replacing ? .atomic : .withoutOverwriting) }
+        catch {
+            if !replacing, (error as? CocoaError)?.code != .fileWriteFileExists { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    private static func thumbnailed(_ trial: Trial, from cg: CGImage) -> Trial {
         var copy = trial
         let scale = min(1, 480 / Double(max(cg.width, cg.height)))
         if let ctx = Renderer.canvas(w: max(1, Int(Double(cg.width) * scale)), h: max(1, Int(Double(cg.height) * scale))) {

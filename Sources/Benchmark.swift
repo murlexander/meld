@@ -31,7 +31,7 @@ enum Benchmark {
         }
         func ms(_ seconds: TimeInterval) -> String { String(format: "%.0f ms", seconds * 1000) }
         func mb(_ value: Double) -> String { String(format: "%.0f MB", value) }
-        var firsts: [TimeInterval] = [], alls: [TimeInterval] = [], exports: [TimeInterval] = [], opens: [TimeInterval] = [], varies: [TimeInterval] = []
+        var firsts: [TimeInterval] = [], alls: [TimeInterval] = [], exports: [TimeInterval] = [], opens: [TimeInterval] = [], varies: [TimeInterval] = [], large: [TimeInterval] = []
         var single: [TimeInterval] = []
         for run in 1...runs {
             let studio = Studio(restoreSource: false, starter: false)
@@ -67,12 +67,18 @@ enum Benchmark {
             wait { !studio.makingTrials }
             let vary = Date().timeIntervalSince(varyStart)
             guard studio.trials.count == 48 else { fputs("FAIL: variations produced \(studio.trials.count - 36)\n", stderr); exit(1) }
+            // Last, so the figures above stay comparable with builds that have no large exports.
+            let largeStart = Date()
+            studio.exportTrials(picks, to: output, size: .large)
+            wait { !studio.exportingTrials }
+            large.append(Date().timeIntervalSince(largeStart))
+            if let error = studio.error { fputs("FAIL: \(error)\n", stderr); exit(1) }
             firsts.append(first); alls.append(all); exports.append(export); opens.append(open); varies.append(vary); single.append(exportOne)
-            print("run \(run): first \(ms(first)) · 36 previews \(ms(all)) · open \(ms(open)) · export 1 \(ms(exportOne)) · export 6 \(ms(export)) · 12 variations \(ms(vary))"
-                  + " · peak after set \(mb(afterSet.peak)), after exports \(mb(afterExport.peak)), now \(mb(footprint().now))")
+            print("run \(run): first \(ms(first)) · 36 previews \(ms(all)) · open \(ms(open)) · export 1 \(ms(exportOne)) · export 6 \(ms(export)) · 12 variations \(ms(vary)) · export 6 at 4800 \(ms(large.last!))"
+                  + " · peak after set \(mb(afterSet.peak)), after exports \(mb(afterExport.peak)), after 4800 \(mb(footprint().peak)), now \(mb(footprint().now))")
         }
         func median(_ v: [TimeInterval]) -> String { ms(v.sorted()[v.count / 2]) }
-        print("median: first \(median(firsts)) · 36 previews \(median(alls)) · open \(median(opens)) · export 1 \(median(single)) · export 6 \(median(exports)) · 12 variations \(median(varies))")
+        print("median: first \(median(firsts)) · 36 previews \(median(alls)) · open \(median(opens)) · export 1 \(median(single)) · export 6 \(median(exports)) · 12 variations \(median(varies)) · export 6 at 4800 \(median(large))")
         print("peak footprint: \(mb(footprint().peak))")
         try? FileManager.default.removeItem(at: output)
         exit(0)

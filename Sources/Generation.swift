@@ -14,15 +14,28 @@ struct Trial: Identifiable {
     var number: Int
     /// The set or variation group this preview belongs to.
     var group = 0
-    let style: CompositionStyle
+    /// The style it was generated in.
+    private let generated: CompositionStyle
     let original: Artwork
     var art: Artwork
     var thumbnail: CGImage
     var refinement = Refinement()
     var adjusted: Bool { art != original }
+    /// The style shown and saved. It follows the picture, because More controls can add, change or
+    /// remove a structure.
+    var style: CompositionStyle {
+        switch art.structure.kind {
+        case .halftone: return .halftone
+        case .slits: return .slits
+        case .mosaic: return .mosaic
+        case .none: break
+        }
+        guard CompositionStyle.rotating.contains(generated) else { return generated }
+        return art.warp.pixel > 0.1 ? .blocks : abs(art.warp.twist) > 1 ? .vortex : art.warp.wave > 0.15 ? .flow : .detail
+    }
     var title: String { String(format: "%02d", number) + " · " + style.rawValue }
     init(number: Int, style: CompositionStyle, art: Artwork, thumbnail: CGImage) {
-        self.number = number; self.style = style; self.original = art; self.art = art; self.thumbnail = thumbnail
+        self.number = number; self.generated = style; self.original = art; self.art = art; self.thumbnail = thumbnail
     }
 }
 
@@ -53,6 +66,13 @@ struct Refinement: Equatable {
             follow(&artwork.warp.twist) { o.twist * $0 }
             follow(&artwork.warp.bulge) { min(0.9, max(-0.9, o.bulge * $0)) }
             follow(&artwork.warp.pixel) { min(1, o.pixel * $0) }
+            switch original.structure.kind {
+            case .none, .halftone: break
+            case .slits:
+                follow(&artwork.structure.reach) { min(0.5, original.structure.reach * $0) }
+                follow(&artwork.structure.squeeze) { max(0.1, 1 - (1 - original.structure.squeeze) * $0) }
+            case .mosaic: follow(&artwork.structure.cell) { min(Structure.cells.upperBound, original.structure.cell * $0) }
+            }
             func symmetry(_ v: Double) -> Symmetry { v < 0.01 ? .none : original.effects.symmetry }
             if artwork.effects.symmetry == symmetry(previous) { artwork.effects.symmetry = symmetry(value) }
             follow(&artwork.effects.blurAmount) { min(0.1, original.effects.blurAmount * $0) }
@@ -76,10 +96,11 @@ struct Refinement: Equatable {
         default:
             for i in artwork.layers.indices where artwork.layers[i].material != .image {
                 if let base = original.layers.first(where: { $0.id == artwork.layers[i].id }) {
-                    follow(&artwork.layers[i].opacity) { min(TrialGenerator.patternOpacityCap, base.opacity * $0) }
+                    follow(&artwork.layers[i].opacity) { min(max(TrialGenerator.patternOpacityCap, base.opacity), base.opacity * $0) }
                 }
             }
             follow(&artwork.effects.grain) { min(0.3, original.effects.grain * $0) }
+            follow(&artwork.structure.amount) { min(1, original.structure.amount * $0) }
         }
     }
     /// The Stretch control's range; Distortion above 100% may reach it.
@@ -88,9 +109,13 @@ struct Refinement: Equatable {
 
 enum SessionStage { case material, previews, refine }
 
-enum CompositionStyle: String, CaseIterable {
+enum CompositionStyle: String, CaseIterable, Codable {
     case flow = "Flow", vortex = "Vortex", blocks = "Blocks"
     case detail = "Detail", tiles = "Tiles"
+    case halftone = "Halftone", slits = "Slits", mosaic = "Mosaic"
+    /// Every group of six previews has all of these and one of `rotating`.
+    static let core: [CompositionStyle] = [.flow, .vortex, .blocks, .detail, .tiles]
+    static let rotating: [CompositionStyle] = [.halftone, .slits, .mosaic]
 }
 
 /// Geometry of the Renderer's layer transform, in canvas-height units. An image layer is
@@ -247,12 +272,12 @@ enum TrialGenerator {
     static let patternShapes: [Material] = [.dots, .checker, .rings, .noise]
     static func styles(count: Int, seed: UInt64) -> [CompositionStyle] {
         var random = RecipeRandom(seed: seed)
-        // Each group of six explores every style plus one extra, and the extras rotate
-        // through the styles, so a batch never becomes twenty similar swirls.
+        // Each group of six explores every core style plus one structured style in turn, so a
+        // batch never becomes twenty similar swirls.
         var result: [CompositionStyle] = [], extras: [CompositionStyle] = []
         while result.count < count {
-            if extras.isEmpty { extras = CompositionStyle.allCases.shuffled(using: &random) }
-            result += (CompositionStyle.allCases + [extras.removeFirst()]).shuffled(using: &random)
+            if extras.isEmpty { extras = CompositionStyle.rotating.shuffled(using: &random) }
+            result += (CompositionStyle.core + [extras.removeFirst()]).shuffled(using: &random)
         }
         return Array(result.prefix(count))
     }
@@ -261,7 +286,7 @@ enum TrialGenerator {
         var random = RecipeRandom(seed: seed)
         var art = Artwork(); art.aspect = aspect
         guard !materials.isEmpty else { return art }
-        let picked = Array(materials.shuffled(using: &random).prefix(min(materials.count, random.pick([2, 3]))))
+        var picked = Array(materials.shuffled(using: &random).prefix(min(materials.count, random.pick([2, 3]))))
         let colours = picked[0].colours
         let paper = colours.last!.mixed(with: Ink(0.98, 0.96, 0.91), amount: 0.5)
         let colour = random.pick(colours)
@@ -316,9 +341,38 @@ enum TrialGenerator {
             for i in art.layers.indices where i > 0 { art.layers[i].tiles = art.layers[0].tiles; art.layers[i].opacity = 0.2 }
             art.layers.append(pattern(random.pick([.dots, .noise]), 0.16, .softLight, random.value(6...18), 0))
             art.warp.wave = random.value(0...0.08)
+        // The structure is the pattern here, so these add no pattern layer.
+        case .halftone:
+            place(&art.layers[0], ratio: ratio, zoom: random.value(1...2.4), random: &random)
+            art.structure = structure(.halftone, random: &random)
+            art.warp.saturation = random.value(0.75...1.05)
+            art.warp.wave = random.pick([0, random.value(0.05...0.2)]); art.warp.contrast = random.value(1...1.1)
+        case .slits:
+            // Strips need clear light and dark shapes to cut through, so the photograph with the
+            // widest range of values that isn't dark all over becomes the base.
+            func clarity(_ m: PreparedMaterial) -> Double { m.layer.image.map { $0.spread + 0.6 * min($0.mean, 0.5) } ?? 0 }
+            let clearest = picked.indices.max { clarity(picked[$0]) < clarity(picked[$1]) }!
+            picked.swapAt(0, clearest)
+            for i in art.layers.indices {
+                art.layers[i].image = picked[i].layer.image; art.layers[i].sourcePath = picked[i].layer.sourcePath; art.layers[i].name = picked[i].layer.name
+                place(&art.layers[i], ratio: ratio, zoom: random.value(1...2), random: &random)
+                if i > 0 { art.layers[i].blend = random.pick([.softLight, .screen]) }
+            }
+            art.structure = structure(.slits, random: &random)
+            // Contrast darkens everything below middle grey, so a dark photograph gets less of it.
+            art.warp.contrast = 1 + random.value(0.5...1) * min(0.3, max(0.04, (picked[0].layer.image?.mean ?? 0.5) - 0.25))
+            art.warp.saturation = random.value(1.1...1.45)
+        case .mosaic:
+            place(&art.layers[0], ratio: ratio, zoom: random.value(1.2...2.6), random: &random)
+            art.structure = structure(.mosaic, random: &random)
+            art.warp.wave = random.value(0...0.12); art.warp.contrast = random.value(1...1.06)
         }
-        let stages = plan ?? self.plan(&random, quiet: random.value(0...1) < 0.2)
+        var stages = plan ?? self.plan(&random, quiet: random.value(0...1) < 0.2)
+        if art.structure.blurs && stages.surface != .grain { stages.surface = .none }
         applyStages(stages, to: &art, picked: picked, materials: materials, random: &random)
+        // A strong blur would dissolve the cells again.
+        if style == .mosaic { art.effects.blurMix *= 0.5 }
+        if style == .halftone { art.structure.inks = inks(for: art.effects, palette: picked.flatMap(\.colours), turn: random.pick([0, 0, 1, 1, 2, 3])) }
         return art
     }
 
@@ -466,6 +520,23 @@ enum TrialGenerator {
             for i in art.layers.indices where i < base.layers.count {
                 art.layers[i].blend = base.layers[i].blend; art.layers[i].mask = base.layers[i].mask
             }
+        }
+        // Last, so recipes without a structure keep the variations their seeds always gave.
+        if art.structure.active {
+            var s = art.structure
+            s.cell = clamp(nudge(s.cell, 0.25), Structure.cells)
+            s.angle = wrap(s.angle + shift(s.kind == .slits && abs(s.angle.remainder(dividingBy: 90)) < 0.5 ? 0 : 15), 90)
+            if s.kind == .slits {
+                s.reach = clamp(nudge(s.reach, 0.3), 0...0.5); s.waves = clamp(nudge(s.waves, 0.25), 0.3...4)
+            }
+            s.squeeze = clamp(nudge(s.squeeze, 0.2), 0.2...1)
+            if s.kind == .halftone {
+                s.amount = clamp(nudge(s.amount, 0.1), 0.6...1)
+                if art.effects.colours != base.effects.colours { s.inks = inks(for: art.effects, palette: s.inks) }
+                else if !materials.isEmpty && chance(0.25) { s.inks = Structure.inks(random.pick(materials).colours, turn: Int(random.next() % 8)) }
+            }
+            if s.blurs && base.effects.blur == .none { art.effects.blur = .none }
+            art.structure = s
         }
         return art
     }

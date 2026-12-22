@@ -33,16 +33,23 @@ private typealias AppState<Value> = SwiftUI.State<Value>
         }.defaultSize(width: 1280, height: 820).windowStyle(.automatic).windowToolbarStyle(.unified)
             .commands {
                 CommandGroup(replacing: .newItem) {
-                    Button("Choose material…") { studio.chooseMaterial() }.keyboardShortcut("n")
-                    Button("Generate 36 previews") { studio.makeTrials() }.keyboardShortcut("r")
+                    Button("Choose Material…") { studio.chooseMaterial() }.keyboardShortcut("n")
+                    Button("Open Recipe…") { studio.openRecipePanel() }.keyboardShortcut("o").disabled(!studio.canOpenRecipes)
+                    Button("Generate 36 Previews") { studio.makeTrials() }.keyboardShortcut("r")
                         .disabled(studio.sourceFolder == nil || studio.materialsBusy || studio.makingTrials || studio.exportingTrials)
-                    Button("Back to previews") { studio.showTrials() }.disabled(studio.trials.isEmpty)
+                    Button("Back to Previews") { studio.showTrials() }.disabled(studio.trials.isEmpty)
                     Button("Make 12 Variations") {
                         if let id = studio.commandTarget { studio.makeVariations(of: id) }
                     }.keyboardShortcut("r", modifiers: [.command, .option])
                         .disabled(!studio.canMakeVariations)
+                    ForEach(Array(VariationFocus.single.enumerated()), id: \.element) { index, focus in
+                        Button("Vary \(focus.rawValue.capitalized)") {
+                            if let id = studio.commandTarget { studio.makeVariations(of: id, focus: focus) }
+                        }.keyboardShortcut(VariationFocus.shortcut(index), modifiers: [.command, .option])
+                            .disabled(!studio.canMakeVariations)
+                    }
                     Divider()
-                    Button("Export picks…") { studio.exportTrials() }
+                    Button("Export Picks…") { studio.exportTrials() }
                         .disabled(studio.favouriteTrials.isEmpty || studio.makingTrials || studio.exportingTrials)
                 }
                 CommandGroup(replacing: .saveItem) {
