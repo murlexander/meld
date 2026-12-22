@@ -365,6 +365,7 @@ struct Artwork: Equatable {
         surpriseToken = UUID(); gathering = false; lastMaterials = []; lastStyle = nil
         sourceFolder = url; sourceCount = 0; sourceBookmark = nil
         rememberSource(url)
+        if !photoProblems.isEmpty { checkPhotos() }
         if scan { refreshSource() }
         else { sourceMessage = "Subfolders and RAW files are included." }
     }
@@ -1154,7 +1155,8 @@ struct Artwork: Equatable {
                     self.status = status
                     self.trialMessage = self.status
                     if let problems = outcome.problems { self.error = problems }
-                    if !outcome.missing.isEmpty { self.checkPhotos(outcome.missing.map { $0.problem }) }
+                    // Photographs may also have come back since the last look.
+                    if !outcome.missing.isEmpty || !self.photoProblems.isEmpty { self.checkPhotos(outcome.missing.map { $0.problem }) }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -1248,7 +1250,7 @@ struct Artwork: Equatable {
         for trial in filled where staleThumbnails.contains(trial.id) && trial.waiting.isEmpty { renderThumbnail(trial.id, trial.art) }
     }
     private func report(_ problem: PhotoReader.Problem, _ verb: String, _ title: String) {
-        error = "Couldn’t \(verb) \(title). \(problem.text) The picture stays here and works again once the original photo is back."
+        error = "Couldn’t \(verb) \(title). \(problem.text) The picture stays here and works again once the original photo is back.\(problem.hint)"
         checkPhotos([problem])
     }
     /// Marks the previews whose photographs are missing or changed. It runs only after one was

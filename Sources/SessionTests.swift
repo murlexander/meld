@@ -126,6 +126,7 @@ enum SessionTests {
         back.saveNow(); second.store.release()
 
         try missing(root: root, home: home, photos: photos, away: away, check: check, wait: wait, open: { open() }, export: export)
+        try memory(root: root, check: check)
         try damage(root: root, home: home, check: check, open: { open($0) })
         try fresh(home: home, photos: photos, check: check, wait: wait, open: { open($0) })
         try processes(root: root, home: home, photos: photos, check: check, open: { open($0) })
@@ -142,6 +143,7 @@ enum SessionTests {
         check(studio.error == nil && count > 0 && studio.photoProblems.isEmpty, "a session returns without its photographs and without a message")
         attempt(studio, pick.id)
         check(studio.stage == .previews && studio.error?.contains("can’t be found") == true && studio.error?.contains(pick.title) == true, "opening a preview whose photo is missing says so and stays in the grid")
+        check(studio.error?.contains("choose their new folder") == true, "the message says what to do when the photos were moved")
         wait { studio.trials.allSatisfy { studio.problem(with: $0) != nil } }
         check(studio.trials.count == count && studio.favouriteTrials.count == picks, "previews with missing photos stay, each with its reason")
         studio.error = nil
@@ -166,6 +168,16 @@ enum SessionTests {
         check(studio.stage == .refine && studio.error == nil, "a returned drive clears the marks and the preview opens")
         studio.showTrials(); studio.saveNow(); session.store.release()
 
+        // The photographs come back without a drive being connected.
+        session = open(); studio = session.studio
+        try fm.moveItem(at: photos, to: away)
+        attempt(studio, studio.trials.first { $0.number == again.number }!.id); wait { studio.trials.allSatisfy { studio.problem(with: $0) != nil } }
+        try fm.moveItem(at: away, to: photos); studio.error = nil
+        check(try export(studio, "export-returned").count == 2 * studio.favouriteTrials.count + 1 && studio.error == nil, "picks export once their photos are back")
+        wait { studio.photoProblems.isEmpty }
+        check(studio.trials.allSatisfy { studio.problem(with: $0) == nil }, "an export clears the marks of photos that came back")
+        session.store.release()
+
         // One photograph is replaced by another file, then put back.
         session = open(); studio = session.studio
         let victim = URL(fileURLWithPath: again.art.layers.compactMap(\.sourcePath)[0]), spare = root.appendingPathComponent("spare.png")
@@ -189,7 +201,9 @@ enum SessionTests {
         // The whole folder moves; choosing it again is enough.
         try fm.moveItem(at: photos, to: away)
         session = open(); studio = session.studio
-        studio.setSourceFolder(away, scan: false); studio.showTrials()
+        attempt(studio, studio.trials[0].id); wait { !studio.photoProblems.isEmpty }
+        studio.setSourceFolder(away, scan: false); wait { studio.photoProblems.isEmpty }
+        studio.showTrials()
         attempt(studio, studio.trials[0].id)
         check(studio.stage == .refine && studio.error == nil, "moved photos are found by name in the source folder")
         session.store.release()
@@ -197,6 +211,29 @@ enum SessionTests {
         let drive = SourceOrigin(path: "/Volumes/Meld test drive/a.png", bytes: 1, modified: Date(), nativeWidth: 1, nativeHeight: 1, workingMaximum: 2400, development: .image)
         do { _ = try PhotoReader(folder: nil, known: [:]).find(drive); check(false, "an unplugged drive is reported") }
         catch { check(error.localizedDescription == "a.png is on Meld test drive, which isn’t connected.", "an unplugged drive is named") }
+    }
+
+    /// Many restored picks, each with a photograph of its own.
+    private static func memory(root: URL, check: (Bool, String) -> Void) throws {
+        let fm = FileManager.default, folder = root.appendingPathComponent("many", isDirectory: true), output = root.appendingPathComponent("export-many", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true); try fm.createDirectory(at: output, withIntermediateDirectories: true)
+        let picture = Renderer.pattern(Layer(name: "Many", material: .stripes, frequency: 9), w: 2400, h: 1800)!
+        let png = try Renderer.normalizedPNG(picture, maximum: 2400)!
+        let picks = try (1...60).map { n -> Trial in
+            let url = folder.appendingPathComponent("\(n).png"); try png.write(to: url)
+            guard let stamp = SourceOrigin.Stamp(url) else { throw CocoaError(.fileReadUnknown) }
+            var layer = Layer(name: "\(n)", material: .image)
+            layer.waiting = SourceOrigin(path: url.path, bytes: stamp.bytes, modified: stamp.modified, nativeWidth: 2400, nativeHeight: 1800, workingMaximum: 2400, development: .image)
+            var art = Artwork(); art.layers = [layer]
+            return Trial(number: n, style: .detail, art: art, thumbnail: Renderer.canvas(w: 48, h: 48)!.makeImage()!)
+        }
+        var footprints: [Double] = []
+        let outcome = TrialExporter.write(picks, into: output, photos: PhotoReader(folder: nil, known: [:]), cancelled: { false }) { _ in footprints.append(Benchmark.footprint().now) }
+        print("  footprint after every tenth of 60 restored picks: " + stride(from: 9, to: footprints.count, by: 10).map { String(format: "%.0f", footprints[$0]) }.joined(separator: ", ") + " MB")
+        check(outcome.exported.count == 60 && outcome.problems == nil && outcome.exported.allSatisfy { !$0.waiting.isEmpty }, "exported picks don't keep their photographs")
+        // The reader itself keeps 24.
+        check(footprints[50...].min()! - footprints[25...34].min()! < 200, "exporting many restored picks doesn't accumulate memory")
+        try fm.removeItem(at: folder); try fm.removeItem(at: output)
     }
 
     private static func damage(root: URL, home: URL, check: (Bool, String) -> Void, open: (URL) -> (studio: Studio, store: SessionStore)) throws {

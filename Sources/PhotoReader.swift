@@ -7,6 +7,9 @@ import Foundation
 final class PhotoReader {
     struct Problem: LocalizedError {
         let photo: SourceOrigin, text: String
+        /// The file isn't where it was, so it may have been moved.
+        var missing = false
+        var hint: String { missing ? " If your photos were moved, choose their new folder." : "" }
         var errorDescription: String? { text }
     }
     private let folder: URL?
@@ -65,9 +68,9 @@ final class PhotoReader {
         }) { return moved }
         let parts = photo.path.split(separator: "/", maxSplits: 2)
         if parts.count == 3, parts[0] == "Volumes", !FileManager.default.fileExists(atPath: "/Volumes/\(parts[1])") {
-            throw Problem(photo: photo, text: "\(name) is on \(parts[1]), which isn’t connected.")
+            throw Problem(photo: photo, text: "\(name) is on \(parts[1]), which isn’t connected.", missing: true)
         }
-        guard FileManager.default.fileExists(atPath: photo.path) else { throw Problem(photo: photo, text: "\(name) can’t be found.") }
+        guard FileManager.default.fileExists(atPath: photo.path) else { throw Problem(photo: photo, text: "\(name) can’t be found.", missing: true) }
         throw changed(photo)
     }
     private func changed(_ photo: SourceOrigin) -> Problem {

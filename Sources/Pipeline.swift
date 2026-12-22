@@ -228,7 +228,7 @@ enum TrialExporter {
             if !skipped.isEmpty { parts.append("\(counted(skipped.count, "pick")) couldn’t be rendered and \(skipped.count == 1 ? "was" : "were") skipped: \(names(skipped)).") }
             if let first = missing.first {
                 let one = missing.count == 1
-                parts.append("\(counted(missing.count, "pick")) \(one ? "was" : "were") not exported: \(names(missing.map { $0.title })). \(first.problem.text) \(one ? "It stays" : "They stay") in Meld.")
+                parts.append("\(counted(missing.count, "pick")) \(one ? "was" : "were") not exported: \(names(missing.map { $0.title })). \(first.problem.text) \(one ? "It stays" : "They stay") in Meld.\(first.problem.hint)")
             }
             return parts.isEmpty ? nil : parts.joined(separator: " ")
         }
@@ -256,7 +256,7 @@ enum TrialExporter {
                 let trial = try photos?.filled(chosen[i]) ?? chosen[i]
                 guard let written = try write(trial, to: folder.appendingPathComponent("\(trial.title).png"), size: size, replacing: false,
                                               render: render, renderLane: renderLane, hashes: hashes, cancelled: cancelled) else { return nil }
-                return (thumbnailed(trial, from: written.image), written)
+                return (thumbnailed(chosen[i], from: written.image), written) // Never `trial`, which holds its photographs.
             } }
         } deliver: { i, result in
             switch result {
