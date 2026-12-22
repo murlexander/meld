@@ -42,6 +42,12 @@ private typealias AppState<Value> = SwiftUI.State<Value>
                         if let id = studio.commandTarget { studio.makeVariations(of: id) }
                     }.keyboardShortcut("r", modifiers: [.command, .option])
                         .disabled(!studio.canMakeVariations)
+                    ForEach(Array(VariationFocus.single.enumerated()), id: \.element) { index, focus in
+                        Button("Vary \(focus.rawValue.capitalized)") {
+                            if let id = studio.commandTarget { studio.makeVariations(of: id, focus: focus) }
+                        }.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+                            .disabled(!studio.canMakeVariations)
+                    }
                     Divider()
                     Button("Export picks…") { studio.exportTrials() }
                         .disabled(studio.favouriteTrials.isEmpty || studio.makingTrials || studio.exportingTrials)

@@ -11,7 +11,7 @@ Future updates may bring Meld and Louppe together in a broader archive for artwo
 1. Choose a source folder and a square, portrait, or landscape format.
 2. **Generate 36 previews** (⌘R). Each set explores five styles, with RAW files and subfolders included.
 3. Browse like Photos: click to select, double-click or Return to refine, arrow keys to move. **F** picks and **D** unpicks, as in Louppe.
-4. **Variations** (V or ⌥⌘R) adds a row of 12 relatives of the selected preview, from close to bold, using images already in memory.
+4. **Variations** (V or ⌥⌘R) adds a row of 12 relatives of the selected preview, from close to bold, using images already in memory. The arrow beside the button, or ⌥⌘1 to ⌥⌘3, varies only the composition, the colour or the pattern and keeps the rest.
 5. Refine a preview: adjust distortion, pattern amount, colour, and contrast. More controls adds masks, mirror, colour treatment, blur and grain. Step through previews with ⌘[ and ⌘]. Esc returns to the grid. Your edits stay with each image.
 6. Check composition with the **Values** and **Notan** views (⌘2, ⌘3), and copy the preview's palette as hex values.
 7. **Export picks** writes PNGs at 2400 or 4800 pixels on the longest side, with a contact sheet and palettes. 4800 pixels prints 41 cm wide at 300 dpi and reads the original photos again for more detail. Copy Image (⇧⌘C) or drag a preview into another app for a single 2400-pixel PNG.

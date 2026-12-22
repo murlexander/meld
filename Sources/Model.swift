@@ -806,7 +806,7 @@ struct Artwork: Equatable {
 
     /// Twelve close relatives of one preview, added as a new row without decoding anything.
     var canMakeVariations: Bool { commandTarget != nil && !materialsBusy && !makingTrials && !exportingTrials }
-    func makeVariations(of id: UUID, count: Int = 12) {
+    func makeVariations(of id: UUID, count: Int = 12, focus: VariationFocus = .everything) {
         guard !materialsBusy, !makingTrials, !exportingTrials else { return }
         storeActiveTrial()
         guard let base = trials.first(where: { $0.id == id }) else { return }
@@ -814,7 +814,7 @@ struct Artwork: Equatable {
         let count = min(48, max(1, count))
         trialJob.cancel(); let task = CancellableJob(); trialJob = task
         makingTrials = true; trialProgress = 0; trialMessage = "Making variations of \(base.title)…"
-        let group = TrialGroup(id: nextGroupID, title: "Variations of \(base.title)")
+        let group = TrialGroup(id: nextGroupID, title: focus.title(base.title))
         nextGroupID += 1
         // The session's decoded images are the material pool; nothing is read from disk.
         var seen = Set<ObjectIdentifier>(), layers: [Layer] = []
@@ -834,7 +834,7 @@ struct Artwork: Equatable {
                 return autoreleasepool {
                     // The row runs from close relatives to bolder ones.
                     let amount = 0.6 + 1.2 * Double(i) / Double(max(1, count - 1))
-                    let varied = TrialGenerator.vary(art, materials: materials, seed: seed &+ UInt64(i + 1), amount: amount)
+                    let varied = TrialGenerator.vary(art, only: focus, materials: materials, seed: seed &+ UInt64(i + 1), amount: amount)
                     guard let image = renderer.render(varied, longEdge: 480) else { return nil }
                     return Trial(number: 0, style: style, art: varied, thumbnail: image)
                 }
@@ -852,7 +852,7 @@ struct Artwork: Equatable {
             DispatchQueue.main.async {
                 guard self.trialJob === task, !task.cancelled else { return }
                 self.makingTrials = false
-                self.trialMessage = "\(produced) variations of \(base.title)"
+                self.trialMessage = "\(produced) \(focus == .everything ? "" : focus.rawValue + " ")variations of \(base.title)"
                 if produced == 0 { self.error = "The variations couldn’t render. Your previews are unchanged." }
                 self.status = self.trialMessage
             }

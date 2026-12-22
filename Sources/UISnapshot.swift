@@ -62,6 +62,10 @@ enum UISnapshot {
         studio.gridSelection = studio.orderedTrials[0].id
         snap("3-variations")
         snap("3-variations-dark", appearance: .darkAqua)
+        studio.makeVariations(of: studio.orderedTrials[0].id, focus: .colour); wait { !studio.makingTrials }
+        studio.gridSelection = studio.orderedTrials[0].id
+        snap("3-colour-variations")
+        snap("3-colour-variations-dark", appearance: .darkAqua)
         let regularFrame = window.frame
         window.setContentSize(CGSize(width: 1050, height: 700))
         snap("3a-minimum")

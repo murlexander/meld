@@ -6,6 +6,7 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 
 - Recipe cards: each exported PNG has a JSON file beside it, and Open Recipe turns cards back into editable picks.
 - Exports at 4800 pixels that read the original photographs again, and say when they enlarge them.
+- Variation focus: a row of 12 that varies only the composition, the colour or the pattern.
 
 ## 0.6, October 2026
 
@@ -18,8 +19,7 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 
 ## Next
 
-1. **Variation focus.** Let a variation row vary one thing: composition, colour, or pattern.
-2. **New styles.** Halftone, gradient map, slit-scan and mosaic families, each tested for distinct output like the existing six.
+1. **New styles.** Halftone, gradient map, slit-scan and mosaic families, each tested for distinct output like the existing six.
 
 ## Decisions for Alex
 

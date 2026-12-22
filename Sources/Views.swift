@@ -101,8 +101,10 @@ struct RefinementView: View {
                              defaultValue: studio.activeTrial?.original.warp.contrast ?? 1, format: .percent)
                         HStack(spacing: 8) {
                             Button("Reset preview") { studio.resetActiveTrial() }
-                            Button("Variations") { if let id = studio.activeTrialID { studio.makeVariations(of: id) } }
-                                .help("Make 12 variations of this preview, including your adjustments")
+                            Menu("Variations") { FocusButtons(studio: studio, id: studio.activeTrialID) } primaryAction: {
+                                if let id = studio.activeTrialID { studio.makeVariations(of: id) }
+                            }.fixedSize()
+                                .help("Make 12 variations of this preview, including your adjustments. The arrow varies only composition, colour or pattern.")
                                 .disabled(!studio.canMakeVariations)
                         }.modifier(StudioButtons())
                     }

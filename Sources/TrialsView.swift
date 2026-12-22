@@ -202,8 +202,20 @@ private struct TrialCell: View, Equatable {
             Button("Refine") { studio.openTrial(trial.id) }.disabled(busy)
             Button(picked ? "Remove from picks" : "Add to picks") { studio.toggleFavourite(trial.id) }
             Button("Make 12 variations") { studio.makeVariations(of: trial.id) }.disabled(varyDisabled)
+            Menu("Variations of one thing") { FocusButtons(studio: studio, id: trial.id) }.disabled(varyDisabled)
             Divider()
             Button("Copy image") { studio.copyImage(of: trial.id) }.disabled(copying)
+        }
+    }
+}
+
+/// Menu items for a row of variations that changes one thing.
+struct FocusButtons: View {
+    let studio: Studio
+    let id: UUID?
+    var body: some View {
+        ForEach(VariationFocus.single, id: \.self) { focus in
+            Button(focus.rawValue.capitalized) { if let id { studio.makeVariations(of: id, focus: focus) } }
         }
     }
 }
@@ -276,11 +288,11 @@ private struct TrialsToolbar: View, Equatable {
     private struct VariationsButton: View {
         var studio: Studio
         var body: some View {
-            Button { if let id = studio.gridSelection { studio.makeVariations(of: id) } } label: {
+            Menu { FocusButtons(studio: studio, id: studio.gridSelection) } label: {
                 Image(systemName: "square.stack.3d.down.right")
-            }
+            } primaryAction: { if let id = studio.gridSelection { studio.makeVariations(of: id) } }
             .disabled(!studio.canMakeVariations).accessibilityLabel("Make 12 variations")
-            .help("Make 12 variations of the selected preview (V)")
+            .help("Make 12 variations of the selected preview (V). The arrow varies only composition, colour or pattern.")
         }
     }
     private struct GenerateButton: View {
