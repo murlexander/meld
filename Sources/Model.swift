@@ -231,7 +231,7 @@ struct Artwork: Equatable {
         let sizes = Self.thumbnailSizes
         let index = sizes.firstIndex(of: thumbnailSize) ?? 1
         thumbnailSize = sizes[min(sizes.count - 1, max(0, index + step))]
-        if restoreSource { UserDefaults.standard.set(thumbnailSize, forKey: "grid.thumbnailSize") }
+        if restoreSource { defaults.set(thumbnailSize, forKey: "grid.thumbnailSize") }
     }
     /// Tests use a private pasteboard so they never replace the user's clipboard.
     @ObservationIgnored var pasteboard = NSPasteboard.general
@@ -255,6 +255,20 @@ struct Artwork: Equatable {
     @ObservationIgnored private var lastStyle: CompositionStyle?
     @ObservationIgnored private var pendingImports = 0
     private let restoreSource: Bool
+    private let defaults: UserDefaults
+    /// The remembered folder's bookmark, until the folder is first used.
+    @ObservationIgnored private var sourceBookmark: Data?
+    @ObservationIgnored private let session: SessionStore?
+    @ObservationIgnored private var sessionDirty = false
+    @ObservationIgnored private var sessionObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    @ObservationIgnored private var staleThumbnails: Set<UUID> = []
+    /// Why the session isn't being saved, or nil.
+    private(set) var sessionProblem: String?
+    private(set) var hasPreviousSession = false
+    /// Why restored previews can't be used right now, by photograph.
+    private(set) var photoProblems: [SourceOrigin: String] = [:]
+    private(set) var readingPhotos = false
+    @ObservationIgnored private var photoJob = CancellableJob()
     private var history: [Artwork] = []
     private var future: [Artwork] = []
     @ObservationIgnored private var lastKey = ""
@@ -295,24 +309,42 @@ struct Artwork: Equatable {
     var canUndo: Bool { !history.isEmpty }
     var canRedo: Bool { !future.isEmpty }
 
-    init(restoreSource: Bool = true, starter: Bool = true) {
-        self.restoreSource = restoreSource
+    /// Without a `session` nothing is saved or restored.
+    init(restoreSource: Bool = true, starter: Bool = true, defaults: UserDefaults = .standard, session: SessionStore? = nil) {
+        self.restoreSource = restoreSource; self.defaults = defaults; self.session = session
         if starter { loadStarter(record: false) }
         if restoreSource {
-            let size = UserDefaults.standard.double(forKey: "grid.thumbnailSize")
+            let size = defaults.double(forKey: "grid.thumbnailSize")
             if Self.thumbnailSizes.contains(size) { thumbnailSize = size }
-            UserDefaults.standard.removeObject(forKey: "source.recursive")
-            var stale = false
-            if let data = UserDefaults.standard.data(forKey: "source.bookmark"),
-               let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale) {
-                setSourceFolder(url, scan: false)
-            } else if let path = UserDefaults.standard.string(forKey: "source.path") {
-                setSourceFolder(URL(fileURLWithPath: path), scan: false)
+            defaults.removeObject(forKey: "source.recursive")
+            // Looking up the bookmark, or even the path, could wake a drive or ask for permission.
+            if let path = defaults.string(forKey: "source.path") {
+                sourceFolder = URL(fileURLWithPath: path, isDirectory: true)
+                sourceMessage = "Subfolders and RAW files are included."
+                sourceBookmark = defaults.data(forKey: "source.bookmark")
             }
         }
+        if session != nil { startSession() }
     }
-    var materialsBusy: Bool { gathering || sourceScanning || importing }
+    deinit { for (center, observer) in sessionObservers { center.removeObserver(observer) } }
+    /// Finds the remembered folder again, also after it was moved. Called when the folder is first used.
+    private func findSourceFolder() {
+        var stale = false
+        guard let data = sourceBookmark,
+              let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale) else { return }
+        sourceBookmark = nil
+        sourceFolder = url; rememberSource(url)
+    }
+    private func rememberSource(_ url: URL) {
+        guard restoreSource else { return }
+        defaults.set(url.path, forKey: "source.path")
+        if let bookmark = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
+            defaults.set(bookmark, forKey: "source.bookmark")
+        }
+    }
+    var materialsBusy: Bool { gathering || sourceScanning || importing || readingPhotos }
     func chooseSourceFolder() {
+        findSourceFolder()
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false; panel.prompt = "Use this folder"
@@ -326,18 +358,13 @@ struct Artwork: Equatable {
     }
     func setSourceFolder(_ url: URL, scan: Bool = true) {
         storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .material
-        cancelTrials()
+        cancelTrials(); cancelPhotos()
         scanJob.cancel()
         scanToken = UUID(); sourceScanning = false
         surpriseJob.cancel()
         surpriseToken = UUID(); gathering = false; lastMaterials = []; lastStyle = nil
-        sourceFolder = url; sourceCount = 0
-        if restoreSource {
-            UserDefaults.standard.set(url.path, forKey: "source.path")
-            if let bookmark = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
-                UserDefaults.standard.set(bookmark, forKey: "source.bookmark")
-            }
-        }
+        sourceFolder = url; sourceCount = 0; sourceBookmark = nil
+        rememberSource(url)
         if scan { refreshSource() }
         else { sourceMessage = "Subfolders and RAW files are included." }
     }
@@ -345,13 +372,14 @@ struct Artwork: Equatable {
         cancelTrials()
         scanJob.cancel(); surpriseJob.cancel()
         scanToken = UUID(); surpriseToken = UUID(); sourceScanning = false; gathering = false
-        sourceFolder = nil; sourceCount = 0; lastMaterials = []; sourceMessage = "Choose a folder for Surprise me."
+        sourceFolder = nil; sourceCount = 0; sourceBookmark = nil; lastMaterials = []; sourceMessage = "Choose a folder for Surprise me."
         if restoreSource {
-            UserDefaults.standard.removeObject(forKey: "source.path")
-            UserDefaults.standard.removeObject(forKey: "source.bookmark")
+            defaults.removeObject(forKey: "source.path")
+            defaults.removeObject(forKey: "source.bookmark")
         }
     }
     func refreshSource() {
+        findSourceFolder()
         guard let folder = sourceFolder else { return }
         scanJob.cancel(); let task = CancellableJob(); scanJob = task
         scanToken = UUID(); let token = scanToken
@@ -560,6 +588,7 @@ struct Artwork: Equatable {
     }
     func randomize() {
         guard !materialsBusy else { return }
+        findSourceFolder()
         if let folder = sourceFolder { surpriseFromFolder(folder); return }
         change("shuffle-\(UUID())") { Self.shuffleEffects(&$0) }
         status = "Another possibility. Undo takes you back."
@@ -652,15 +681,16 @@ struct Artwork: Equatable {
     }
     func showTrials() {
         if let id = activeTrialID { gridSelection = id }
-        storeActiveTrial(); cancelPreview(); activeTrialID = nil
+        cancelPhotos(); storeActiveTrial(); cancelPreview(); activeTrialID = nil
         stage = trials.isEmpty && !makingTrials ? .material : .previews
     }
     func chooseMaterial() {
-        cancelTrials()
+        cancelTrials(); cancelPhotos()
         gridSelection = nil
         storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .material
     }
     func makeTrials(count: Int = 36) {
+        findSourceFolder()
         guard let folder = sourceFolder, !materialsBusy, !makingTrials, !exportingTrials else { return }
         storeActiveTrial(); cancelPreview(); activeTrialID = nil; stage = .previews
         // The interface offers one useful batch size. A bound also protects programmatic calls.
@@ -825,7 +855,8 @@ struct Artwork: Equatable {
     /// Twelve close relatives of one preview, added as a new row without decoding anything.
     var canMakeVariations: Bool { commandTarget != nil && !materialsBusy && !makingTrials && !exportingTrials }
     func makeVariations(of id: UUID, count: Int = 12, focus: VariationFocus = .everything) {
-        guard !materialsBusy, !makingTrials, !exportingTrials else { return }
+        guard !materialsBusy, !makingTrials, !exportingTrials,
+              ready(id, "vary", then: { [weak self] in self?.makeVariations(of: id, count: count, focus: focus) }) else { return }
         storeActiveTrial()
         guard let base = trials.first(where: { $0.id == id }) else { return }
         cancelPreview(); activeTrialID = nil; stage = .previews; picksOnly = false
@@ -937,7 +968,7 @@ struct Artwork: Equatable {
     /// Copies a full-size PNG of a preview (or the open refinement) to the clipboard.
     func copyImage(of id: UUID? = nil) {
         storeActiveTrial()
-        guard !copying, let id = id ?? commandTarget,
+        guard !copying, let id = id ?? commandTarget, ready(id, "copy", then: { [weak self] in self?.copyImage(of: id) }),
               let trial = trials.first(where: { $0.id == id }) else { return }
         copying = true
         let snapshot = trial.art, title = trial.title
@@ -965,7 +996,7 @@ struct Artwork: Equatable {
         storeActiveTrial()
         let provider = NSItemProvider()
         guard let trial = trials.first(where: { $0.id == id }) else { return provider }
-        let snapshot = trial.art, name = "Meld \(trial.title)"
+        let name = "Meld \(trial.title)", reader = photoReader()
         provider.suggestedName = name
         provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) { completion in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -980,12 +1011,15 @@ struct Artwork: Equatable {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     let url = folder.appendingPathComponent("\(name).png")
                     try autoreleasepool {
-                        guard let cg = Renderer.renderAlone(snapshot, longEdge: 2400),
+                        guard let cg = Renderer.renderAlone(try reader.filled(trial).art, longEdge: 2400),
                               let png = PNGExport.data(cg) else { throw CocoaError(.fileWriteUnknown) }
                         try png.write(to: url)
                     }
                     completion(url, false, nil)
-                } catch { completion(nil, false, error) }
+                } catch {
+                    completion(nil, false, error)
+                    if let problem = error as? PhotoReader.Problem { DispatchQueue.main.async { self.report(problem, "copy", trial.title) } }
+                }
             }
             return nil
         }
@@ -1015,7 +1049,8 @@ struct Artwork: Equatable {
     }
     func openTrial(_ id: UUID) {
         guard !makingTrials else { return }
-        if activeTrialID == id { return }
+        if activeTrialID == id { cancelPhotos(); return }
+        guard ready(id, "open", then: { [weak self] in self?.openTrial(id) }) else { return }
         storeActiveTrial()
         guard let trial = trials.first(where: { $0.id == id }) else { return }
         cancelPreview(); previewLongEdge = 1000
@@ -1049,22 +1084,25 @@ struct Artwork: Equatable {
         guard let id = activeTrialID, let i = trials.firstIndex(where: { $0.id == id }) else { return }
         let changed = trials[i].art != art
         trials[i].art = art; trials[i].refinement = refinement
-        guard changed else { return }
-        let snapshot = art
+        if changed { renderThumbnail(id, art) }
+    }
+    private func renderThumbnail(_ id: UUID, _ snapshot: Artwork) {
+        staleThumbnails.insert(id)
         queue.async { [weak self] in
             guard let self else { return }
             let image = autoreleasepool { self.renderer.render(snapshot, longEdge: 480) }
             DispatchQueue.main.async {
                 guard let image, let index = self.trials.firstIndex(where: { $0.id == id }), self.trials[index].art == snapshot else { return }
+                self.staleThumbnails.remove(id)
                 self.trials[index].thumbnail = image
             }
         }
     }
     /// The size last chosen in an export panel.
-    @ObservationIgnored private(set) lazy var exportSize = (restoreSource ? ExportSize(rawValue: UserDefaults.standard.integer(forKey: "export.size")) : nil) ?? .standard
+    @ObservationIgnored private(set) lazy var exportSize = (restoreSource ? ExportSize(rawValue: defaults.integer(forKey: "export.size")) : nil) ?? .standard
     private func rememberExportSize(_ popup: NSPopUpButton) -> ExportSize {
         exportSize = ExportSize.allCases[popup.indexOfSelectedItem]
-        if restoreSource { UserDefaults.standard.set(exportSize.rawValue, forKey: "export.size") }
+        if restoreSource { defaults.set(exportSize.rawValue, forKey: "export.size") }
         return exportSize
     }
     func exportTrials() {
@@ -1086,6 +1124,7 @@ struct Artwork: Equatable {
         guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
         let task = CancellableJob(); trialExportJob = task
         exportingTrials = true; trialExportProgress = 0; trialExportTotal = chosen.count
+        let photos = photoReader(task)
         exportQueue.async { [weak self] in
             guard let self else { return }
             let formatter = DateFormatter()
@@ -1096,17 +1135,18 @@ struct Artwork: Equatable {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
                 // A few picks render and encode at once; the contact sheet keeps their chosen order.
-                outcome = TrialExporter.write(chosen, into: folder, size: size, render: self.renderExport, cancelled: { task.cancelled }) { progress in
+                outcome = TrialExporter.write(chosen, into: folder, size: size, render: self.renderExport, photos: photos, cancelled: { task.cancelled }) { progress in
                     DispatchQueue.main.async { self.trialExportProgress = progress }
                 }
                 if let failure = outcome.failure { throw failure }
                 if let contact = TrialGenerator.contactSheet(outcome.exported) { try TrialExporter.save(contact, to: folder.appendingPathComponent("Contact sheet.png")) }
+                if outcome.exported.isEmpty { rmdir(folder.path) } // Only ever removes an empty folder.
                 let completed = outcome.exported.count, large = size == .large ? completed - outcome.unavailable.count : 0
                 DispatchQueue.main.async {
                     self.exportingTrials = false
                     var status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(counted(completed, "preview"))"
                     if large > 0 { status += "\(large < completed ? ", \(large)" : "") at \(size.rawValue) px" }
-                    status += " in \(folder.lastPathComponent)"
+                    if completed > 0 { status += " in \(folder.lastPathComponent)" }
                     if outcome.enlarged > 0 { status += " · \(outcome.enlarged) \(outcome.enlarged == 1 ? "is" : "are") enlarged beyond the photos’ own pixels" }
                     if outcome.lockedRecipes > 0 {
                         status += " · \(outcome.lockedRecipes) recipe\(outcome.lockedRecipes == 1 ? "" : "s") can’t be reopened because the photos changed"
@@ -1114,6 +1154,7 @@ struct Artwork: Equatable {
                     self.status = status
                     self.trialMessage = self.status
                     if let problems = outcome.problems { self.error = problems }
+                    if !outcome.missing.isEmpty { self.checkPhotos(outcome.missing.map { $0.problem }) }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -1161,5 +1202,135 @@ struct Artwork: Equatable {
                 }
             } catch { DispatchQueue.main.async { self.exporting = false; self.error = "Couldn’t export: \(error.localizedDescription)" } }
         }
+    }
+
+    // MARK: Restored previews
+
+    /// Why a restored preview can't be opened or exported right now, or nil.
+    func problem(with trial: Trial) -> String? {
+        photoProblems.isEmpty ? nil : trial.waiting.lazy.compactMap { self.photoProblems[$0] }.first
+    }
+    private func photoReader(_ task: CancellableJob = CancellableJob()) -> PhotoReader {
+        var known: [SourceOrigin: SourceImage] = [:]
+        for trial in trials { for layer in trial.art.layers + trial.original.layers {
+            if let image = layer.image, let origin = image.origin { known[origin] = image }
+        }}
+        if trials.contains(where: { !$0.waiting.isEmpty }) { findSourceFolder() }
+        return PhotoReader(folder: sourceFolder, known: known, cancelled: { task.cancelled })
+    }
+    /// Whether a preview has its photographs. A restored one reads them when it is first used: this
+    /// then returns false, and `next` runs once all of them are in memory.
+    private func ready(_ id: UUID, _ verb: String, then next: @escaping () -> Void) -> Bool {
+        cancelPhotos()
+        guard let trial = trials.first(where: { $0.id == id }), !trial.waiting.isEmpty else { return true }
+        let task = CancellableJob(); photoJob = task; readingPhotos = true
+        let reader = photoReader(task)
+        materialsQueue.async { [weak self] in
+            let result = Result { try reader.images(trial.waiting) }
+            DispatchQueue.main.async {
+                guard let self, self.photoJob === task, !task.cancelled else { return }
+                self.readingPhotos = false
+                switch result {
+                case .success(let images): self.adopt(images); next()
+                case .failure(let problem as PhotoReader.Problem): self.report(problem, verb, trial.title)
+                case .failure(let error): self.error = "Couldn’t \(verb) \(trial.title): \(error.localizedDescription)"
+                }
+            }
+        }
+        return false
+    }
+    private func cancelPhotos() { photoJob.cancel(); if readingPhotos { readingPhotos = false } }
+    private func adopt(_ images: [SourceOrigin: SourceImage]) {
+        var filled = trials
+        for i in filled.indices { filled[i].fill(images) }
+        trials = filled
+        for photo in images.keys { photoProblems[photo] = nil }
+        for trial in filled where staleThumbnails.contains(trial.id) && trial.waiting.isEmpty { renderThumbnail(trial.id, trial.art) }
+    }
+    private func report(_ problem: PhotoReader.Problem, _ verb: String, _ title: String) {
+        error = "Couldn’t \(verb) \(title). \(problem.text) The picture stays here and works again once the original photo is back."
+        checkPhotos([problem])
+    }
+    /// Marks the previews whose photographs are missing or changed. It runs only after one was
+    /// needed, never at launch, because looking for a file can wake a drive.
+    private func checkPhotos(_ found: [PhotoReader.Problem] = []) {
+        let waiting = trials.reduce(into: Set<SourceOrigin>()) { $0.formUnion($1.waiting) }, reader = photoReader()
+        materialsQueue.async { [weak self] in
+            var problems = Dictionary(found.map { ($0.photo, $0.text) }) { first, _ in first }
+            for photo in waiting where problems[photo] == nil {
+                do { _ = try reader.find(photo) } catch { problems[photo] = error.localizedDescription }
+            }
+            DispatchQueue.main.async { self?.photoProblems = problems }
+        }
+    }
+
+    // MARK: Session recovery
+
+    private func startSession() {
+        guard let session else { return }
+        let (contents, note) = session.load()
+        if let contents { show(contents) }
+        error = note; sessionProblem = session.unavailable; hasPreviousSession = session.hasPrevious
+        watchSession()
+        // Pictures that could not be read are gone from the next file, so write it once.
+        if contents != nil && note != nil { sessionChanged() }
+        let workspace = NSWorkspace.shared.notificationCenter
+        sessionObservers = [
+            (.default, NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in self?.saveNow() }),
+            (workspace, workspace.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in
+                if let self, !self.photoProblems.isEmpty { self.checkPhotos() }
+            })]
+    }
+    private func show(_ contents: SessionStore.Contents) {
+        trials = contents.trials; favouriteTrials = contents.picks; groups = contents.groups; staleThumbnails = contents.stale
+        nextTrialNumber = contents.nextNumber; nextGroupID = contents.nextGroup; setCount = contents.sets
+        batchAspect = contents.aspect; trialsFolder = contents.folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        gridSelection = contents.selection; stage = trials.isEmpty ? .material : .previews
+        trialMessage = "Last session restored"
+    }
+    /// Asks Observation for the next change to anything that is saved, so no edit can be forgotten here.
+    private func watchSession() {
+        withObservationTracking { _ = (trials, favouriteTrials, groups, art, refinement, activeTrialID, batchAspect) } onChange: { [weak self] in self?.sessionChanged() }
+    }
+    private func sessionChanged() {
+        sessionDirty = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.saveSession() }
+    }
+    private func saveSession() {
+        guard let session, sessionDirty else { return }
+        sessionDirty = false; watchSession()
+        var contents = SessionStore.Contents(trials: trials, picks: favouriteTrials, groups: groups, nextNumber: nextTrialNumber, nextGroup: nextGroupID, sets: setCount,
+                                             aspect: batchAspect, folder: trialsFolder?.path, selection: activeTrialID ?? gridSelection, stale: staleThumbnails)
+        // The open preview is ahead of its stored copy.
+        if let i = trials.firstIndex(where: { $0.id == activeTrialID }), trials[i].art != art || trials[i].refinement != refinement {
+            contents.trials[i].art = art; contents.trials[i].refinement = refinement; contents.stale.insert(trials[i].id)
+        }
+        session.save(contents) { [weak self] problem in
+            guard let self else { return }
+            // Kept for the next change or for quitting to try again.
+            if problem != nil { self.sessionDirty = true }
+            self.sessionProblem = problem ?? session.unavailable
+        }
+    }
+    /// Saves any unsaved change and waits for it, for quitting.
+    func saveNow() { saveSession(); session?.finish() }
+    var canStartFresh: Bool { session != nil && session?.unavailable == nil && !trials.isEmpty && !makingTrials && !exportingTrials }
+    var canBringBack: Bool { hasPreviousSession && trials.isEmpty && !makingTrials }
+    /// Clears every preview and pick. The session stays on disk as the previous one until the next
+    /// Start Fresh, so `bringBackSession` can undo this.
+    func startFresh() {
+        guard canStartFresh, let session else { return }
+        storeActiveTrial(); cancelPreview(); cancelPhotos(); activeTrialID = nil
+        sessionDirty = true; saveSession()
+        guard session.finish(), session.putAway() else { stage = .previews; error = "Couldn’t put this session away, so nothing was cleared."; return }
+        art = Artwork(); preview = nil; history = []; future = []; refinementHistory = []; refinementFuture = []
+        picksOnly = false; show(SessionStore.Contents(aspect: batchAspect))
+        photoProblems = [:]; trialMessage = ""; hasPreviousSession = true
+    }
+    func bringBackSession() {
+        guard canBringBack, let session, session.bringBack() else { return }
+        let (contents, note) = session.load()
+        if let contents { show(contents) }
+        error = note; hasPreviousSession = session.hasPrevious
     }
 }
