@@ -10,7 +10,11 @@ struct RecipeCard: Codable {
     static let currentRenderer = 1
 
     struct App: Codable, Equatable { var version: String, renderer: Int, macOS: String }
-    struct Output: Codable { var file: String, width: Int, height: Int }
+    struct Output: Codable {
+        var file: String, width: Int, height: Int
+        /// Photograph pixels per exported pixel, at most 1 (`LargeExport.detail`).
+        var detail: Double?
+    }
     struct Source: Codable {
         var path: String, bytes: Int64
         /// Missing when the file had already changed at export; such a card can't be opened.

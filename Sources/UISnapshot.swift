@@ -39,7 +39,9 @@ enum UISnapshot {
         func snap(_ name: String, appearance: NSAppearance.Name = .aqua, settle: TimeInterval = 0.6) {
             window.appearance = NSAppearance(named: appearance)
             pump(settle)
-            let view = window.contentView!.superview ?? window.contentView!
+            capture(window.contentView!.superview ?? window.contentView!, name)
+        }
+        func capture(_ view: NSView, _ name: String) {
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: rep)
             let url = output.appendingPathComponent("\(name).png")
@@ -72,6 +74,14 @@ enum UISnapshot {
         snap("3c-exporting")
         studio.cancelTrialExport(); wait { !studio.exportingTrials }
         snap("3d-export-status")
+        // The size pop-up shown inside the export panels, which can't be captured themselves.
+        let picker = ExportSize.picker(selected: .large).view
+        for (name, appearance) in [("3e-export-size", NSAppearance.Name.aqua), ("3e-export-size-dark", .darkAqua)] {
+            let panel = NSWindow(contentRect: CGRect(origin: CGPoint(x: -30000, y: -30000), size: picker.frame.size), styleMask: [.titled], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.appearance = NSAppearance(named: appearance); panel.contentView = picker; panel.orderBack(nil)
+            pump(0.2); capture(picker.superview ?? picker, name); panel.close()
+        }
         studio.openTrial(studio.orderedTrials[0].id); wait { !studio.rendering }
         snap("4-refine")
         studio.setStudy(.notan); wait { !studio.rendering }

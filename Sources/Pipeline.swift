@@ -207,26 +207,41 @@ enum TrialExporter {
         var exported: [Trial] = []
         /// Recipe cards that can't be opened again, because their photographs changed before the export.
         var lockedRecipes = 0
+        /// Large exports that enlarge a photograph beyond its own pixels.
+        var enlarged = 0
+        /// The photograph that kept each reduced pick at 2400 pixels.
+        var unavailable: [String] = []
         var failure: Error?
     }
+    struct Written {
+        let image: CGImage, card: RecipeCard, url: URL
+        let unavailable: String?
+        var enlarged: Bool { image.width > 2400 || image.height > 2400 ? card.output.detail! < 1 : false }
+    }
 
-    private struct Written { var trial: Trial, canReopen: Bool }
-
-    /// Renders and writes 2400-pixel PNGs with their recipe cards, a few at a time. Cancellation
-    /// stops new work and is checked again before encoding and writing; finished files are kept.
-    static func write(_ chosen: [Trial], into folder: URL, width: Int = 3,
+    /// Renders and writes PNGs with their recipe cards. Cancellation stops new work and is
+    /// checked again before encoding and writing; finished files are kept.
+    static func write(_ chosen: [Trial], into folder: URL, size: ExportSize = .standard,
                       cancelled: () -> Bool, progress: (Int) -> Void) -> Outcome {
         var outcome = Outcome()
         // Encoding overlaps the next render; three lanes keep the GPU busy. Renders take
         // turns: each concurrent GPU render grew the retained footprint by about 250 MB.
+        // Large exports hold up to three full-size photographs each, so they run one at a time.
         let renderLane = NSLock(), hashes = SourceHashes()
-        Concurrent.ordered(chosen.count, width: width, stop: { cancelled() || outcome.failure != nil }) { i -> Result<Written?, Error> in
-            Result { try autoreleasepool { try export(chosen[i], into: folder, renderLane: renderLane, hashes: hashes, cancelled: cancelled) } }
+        Concurrent.ordered(chosen.count, width: size == .standard ? 3 : 1, stop: { cancelled() || outcome.failure != nil }) { i -> Result<(Trial, Written)?, Error> in
+            Result { try autoreleasepool {
+                let trial = chosen[i]
+                guard let written = try write(trial, art: trial.art, to: folder.appendingPathComponent("\(trial.title).png"), size: size,
+                                              options: .withoutOverwriting, renderLane: renderLane, hashes: hashes, cancelled: cancelled) else { return nil }
+                return (thumbnailed(trial, from: written.image), written)
+            } }
         } deliver: { _, result in
             switch result {
-            case .success(let written?):
-                outcome.exported.append(written.trial); progress(outcome.exported.count)
-                if !written.canReopen { outcome.lockedRecipes += 1 }
+            case .success(let (trial, written)?):
+                outcome.exported.append(trial); progress(outcome.exported.count)
+                if !written.card.canReopen { outcome.lockedRecipes += 1 }
+                if written.enlarged { outcome.enlarged += 1 }
+                if let name = written.unavailable { outcome.unavailable.append(name) }
             case .success(nil): break
             case .failure(let error): if outcome.failure == nil { outcome.failure = error }
             }
@@ -234,22 +249,43 @@ enum TrialExporter {
         return outcome
     }
 
-    private static func export(_ trial: Trial, into folder: URL, renderLane: NSLock, hashes: SourceHashes,
-                               cancelled: () -> Bool) throws -> Written? {
+    /// Writes one PNG and its recipe card. A large export whose photographs changed or can't be
+    /// read is saved at 2400 pixels from memory, with the size in its name. Returns nil if cancelled.
+    static func write(_ trial: Trial, art: Artwork, to url: URL, size: ExportSize, options: Data.WritingOptions,
+                      renderLane: NSLock = NSLock(), hashes: SourceHashes = SourceHashes(), cancelled: () -> Bool) throws -> Written? {
         if cancelled() { return nil }
+        var edge = size.rawValue, unavailable: String?
         renderLane.lock()
-        let rendered = Renderer.renderAlone(trial.art, longEdge: 2400)
+        // Full-size photographs are released here, before the PNG is compressed.
+        let rendered: (image: CGImage, detail: Double)? = autoreleasepool {
+            var source = art
+            if size == .large {
+                do { source = try LargeExport.prepare(art, edge: edge, cancelled: cancelled) }
+                catch LargeExport.Problem.unavailable(let name) { unavailable = name; edge = ExportSize.standard.rawValue }
+                catch { return nil }
+                if cancelled() { return nil }
+            }
+            return Renderer.renderAlone(source, longEdge: edge).map { ($0, LargeExport.detail(source, edge: edge)) }
+        }
         renderLane.unlock()
-        guard let cg = rendered else { throw CocoaError(.fileWriteUnknown) }
         if cancelled() { return nil }
-        guard let png = PNGExport.data(cg) else { throw CocoaError(.fileWriteUnknown) }
+        guard let rendered, let png = PNGExport.data(rendered.image) else { throw CocoaError(.fileWriteUnknown) }
         if cancelled() { return nil }
-        let url = folder.appendingPathComponent("\(trial.title).png")
-        try png.write(to: url, options: .withoutOverwriting)
+        var target = url, options = options
+        if unavailable != nil {
+            target = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent) (2400 px).png")
+            options = .withoutOverwriting // Nobody chose this name in a save panel.
+        }
+        try png.write(to: target, options: options)
         // The card follows its PNG with no cancellation check between them.
-        let card = RecipeCard(title: trial.title, style: trial.style, art: trial.art,
-                              output: .init(file: url.lastPathComponent, width: cg.width, height: cg.height), hashes: hashes)
-        try card.data().write(to: RecipeCard.url(beside: url), options: .withoutOverwriting)
+        let output = RecipeCard.Output(file: target.lastPathComponent, width: rendered.image.width, height: rendered.image.height,
+                                       detail: (rendered.detail * 1000).rounded() / 1000)
+        let card = RecipeCard(title: trial.title, style: trial.style, art: art, output: output, hashes: hashes)
+        try card.data().write(to: RecipeCard.url(beside: target), options: options)
+        return Written(image: rendered.image, card: card, url: target, unavailable: unavailable)
+    }
+
+    private static func thumbnailed(_ trial: Trial, from cg: CGImage) -> Trial {
         var copy = trial
         let scale = min(1, 480 / Double(max(cg.width, cg.height)))
         if let ctx = Renderer.canvas(w: max(1, Int(Double(cg.width) * scale)), h: max(1, Int(Double(cg.height) * scale))) {
@@ -257,6 +293,6 @@ enum TrialExporter {
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
             if let thumbnail = ctx.makeImage() { copy.thumbnail = thumbnail }
         }
-        return Written(trial: copy, canReopen: card.canReopen)
+        return copy
     }
 }

@@ -82,7 +82,7 @@ struct ZoomCanvas<Content: View>: View {
                              range: 0...1, label: "Canvas zoom", reset: { manualScale = nil },
                              small: true, fill: NSColor(tint),
                              valueDescription: "\(Int((scale * 100).rounded())) percent",
-                             help: "Double-click to fit. Scroll to pan. At 100%, one export pixel fills one display pixel.")
+                             help: "Double-click to fit. Scroll to pan. At 100%, one pixel of a 2400-pixel export fills one display pixel.")
                 .frame(width: 105)
             Text("\(Int((scale * 100).rounded()))%")
                 .font(.caption.monospacedDigit()).frame(width: 40, alignment: .trailing)

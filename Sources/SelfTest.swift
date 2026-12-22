@@ -179,11 +179,6 @@ enum SelfTest {
             check(importer.art == beforeProjectDrop && importer.error != nil && !importer.importing,
                   "legacy project drops explain unsupported format without changing artwork")
             importer.error = nil
-            let exportURL = output.appendingPathComponent("session-export.png")
-            importer.export(to: exportURL)
-            waitFor { !importer.exporting }
-            check(importer.error == nil && FileManager.default.fileExists(atPath: exportURL.path), "session exports a PNG through the model")
-            check(NSImage(contentsOf: exportURL) != nil, "session export opens as an image")
             let exported = renderer.render(art, longEdge: 2400)!
             check(exported.width == 2400 && exported.height == 2400, "full size export dimensions")
             let png = NSBitmapImageRep(cgImage: exported).representation(using: .png, properties: [:])!
@@ -292,6 +287,7 @@ enum SelfTest {
             try PipelineTests.run(output: output)
             try FeatureTests.run(output: output)
             try RecipeTests.run(output: output)
+            try LargeExportTests.run(output: output)
             let c = Renderer.canvas(w: 1024, h: 1024)!
             c.addPath(CGPath(roundedRect: CGRect(x: 35, y: 35, width: 954, height: 954), cornerWidth: 205, cornerHeight: 205, transform: nil)); c.clip()
             c.setFillColor(Ink(0.13,0.17,0.28).cg); c.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))

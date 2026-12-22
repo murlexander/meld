@@ -1040,6 +1040,13 @@ struct Artwork: Equatable {
             }
         }
     }
+    /// The size last chosen in an export panel.
+    @ObservationIgnored private(set) lazy var exportSize = (restoreSource ? ExportSize(rawValue: UserDefaults.standard.integer(forKey: "export.size")) : nil) ?? .standard
+    private func rememberExportSize(_ popup: NSPopUpButton) -> ExportSize {
+        exportSize = ExportSize.allCases[popup.indexOfSelectedItem]
+        if restoreSource { UserDefaults.standard.set(exportSize.rawValue, forKey: "export.size") }
+        return exportSize
+    }
     func exportTrials() {
         storeActiveTrial()
         let chosen = trials.filter { favouriteTrials.contains($0.id) }
@@ -1047,13 +1054,15 @@ struct Artwork: Equatable {
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.canCreateDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "Export picks"
         panel.message = "Export \(chosen.count) PNGs with their recipes and a contact sheet into a new folder"
+        let picker = ExportSize.picker(selected: exportSize)
+        panel.accessoryView = picker.view; panel.isAccessoryViewDisclosed = true
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             panel.beginSheetModal(for: window) { [weak self] response in
-                if response == .OK, let folder = panel.url { self?.exportTrials(chosen, to: folder) }
+                if let self, response == .OK, let folder = panel.url { self.exportTrials(chosen, to: folder, size: self.rememberExportSize(picker.popup)) }
             }
-        } else if panel.runModal() == .OK, let folder = panel.url { exportTrials(chosen, to: folder) }
+        } else if panel.runModal() == .OK, let folder = panel.url { exportTrials(chosen, to: folder, size: rememberExportSize(picker.popup)) }
     }
-    func exportTrials(_ chosen: [Trial], to parent: URL) {
+    func exportTrials(_ chosen: [Trial], to parent: URL, size: ExportSize = .standard) {
         guard !chosen.isEmpty, !exportingTrials, !makingTrials else { return }
         let task = CancellableJob(); trialExportJob = task
         exportingTrials = true; trialExportProgress = 0; trialExportTotal = chosen.count
@@ -1067,7 +1076,7 @@ struct Artwork: Equatable {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
                 // A few picks render and encode at once; the contact sheet keeps their chosen order.
-                let outcome = TrialExporter.write(chosen, into: folder, cancelled: { task.cancelled }) { progress in
+                let outcome = TrialExporter.write(chosen, into: folder, size: size, cancelled: { task.cancelled }) { progress in
                     DispatchQueue.main.async { self.trialExportProgress = progress }
                 }
                 let exported = outcome.exported
@@ -1078,11 +1087,19 @@ struct Artwork: Equatable {
                 }
                 DispatchQueue.main.async {
                     self.exportingTrials = false
-                    self.status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(completed) preview\(completed == 1 ? "" : "s") in \(folder.lastPathComponent)"
+                    var status = "\(task.cancelled ? "Stopped export; saved" : "Exported") \(completed) preview\(completed == 1 ? "" : "s")"
+                    if size == .large { status += " at \(size.rawValue) px" }
+                    status += " in \(folder.lastPathComponent)"
+                    if outcome.enlarged > 0 { status += " · \(outcome.enlarged) \(outcome.enlarged == 1 ? "is" : "are") enlarged beyond the photos’ own pixels" }
                     if outcome.lockedRecipes > 0 {
-                        self.status += " · \(outcome.lockedRecipes) recipe\(outcome.lockedRecipes == 1 ? "" : "s") can’t be reopened because the photos changed"
+                        status += " · \(outcome.lockedRecipes) recipe\(outcome.lockedRecipes == 1 ? "" : "s") can’t be reopened because the photos changed"
                     }
+                    self.status = status
                     self.trialMessage = self.status
+                    let names = Set(outcome.unavailable).sorted()
+                    if !names.isEmpty {
+                        self.error = "\(outcome.unavailable.count) of \(completed) picks \(outcome.unavailable.count == 1 ? "was" : "were") saved at 2400 px because the photos changed or can’t be read: \(names.prefix(3).joined(separator: ", "))\(names.count > 3 ? " and \(names.count - 3) more" : "")."
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -1096,32 +1113,30 @@ struct Artwork: Equatable {
     func export() {
         let p = NSSavePanel(); p.allowedContentTypes = [.png]
         p.nameFieldStringValue = "Meld \(activeTrial?.title ?? "image").png"
-        p.message = "Export this preview as a PNG (2400 pixels on the longest side)"
+        p.message = "Export this preview as a PNG with its recipe"
+        let picker = ExportSize.picker(selected: exportSize)
+        p.accessoryView = picker.view
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             p.beginSheetModal(for: window) { [weak self] response in
-                if response == .OK, let url = p.url { self?.export(to: url) }
+                if let self, response == .OK, let url = p.url { self.export(to: url, size: self.rememberExportSize(picker.popup)) }
             }
-        } else if p.runModal() == .OK, let url = p.url { export(to: url) }
+        } else if p.runModal() == .OK, let url = p.url { export(to: url, size: rememberExportSize(picker.popup)) }
     }
-    func export(to url: URL) {
-        guard !exporting else { return }
-        exporting = true; let snapshot = art, trial = activeTrial
+    func export(to url: URL, size: ExportSize = .standard) {
+        guard !exporting, let trial = activeTrial else { return }
+        exporting = true; let snapshot = art
         exportQueue.async { [weak self] in
             guard let self else { return }
             do {
-                let canReopen = try autoreleasepool { () -> Bool in
-                    guard let cg = Renderer.renderAlone(snapshot, longEdge: 2400),
-                          let data = PNGExport.data(cg) else { throw CocoaError(.fileWriteUnknown) }
-                    try data.write(to: url, options: .atomic)
-                    guard let trial else { return true }
-                    let card = RecipeCard(title: trial.title, style: trial.style, art: snapshot,
-                                          output: .init(file: url.lastPathComponent, width: cg.width, height: cg.height), hashes: SourceHashes())
-                    try card.data().write(to: RecipeCard.url(beside: url), options: .atomic)
-                    return card.canReopen
-                }
+                let written = try autoreleasepool { try TrialExporter.write(trial, art: snapshot, to: url, size: size, options: .atomic, cancelled: { false })! }
                 DispatchQueue.main.async {
                     self.exporting = false
-                    self.status = "Exported \(url.lastPathComponent)" + (canReopen ? "" : " · its recipe can’t be reopened because the photos changed")
+                    self.status = "Exported \(written.url.lastPathComponent)"
+                        + (written.enlarged ? " at \(size.rawValue) px · enlarged beyond the photos’ own pixels" : "")
+                        + (written.card.canReopen ? "" : " · its recipe can’t be reopened because the photos changed")
+                    if let name = written.unavailable {
+                        self.error = "This picture was saved at 2400 px as \(written.url.lastPathComponent), because a photo changed or can’t be read: \(name)."
+                    }
                 }
             } catch { DispatchQueue.main.async { self.exporting = false; self.error = "Couldn’t export: \(error.localizedDescription)" } }
         }

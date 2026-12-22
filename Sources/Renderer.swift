@@ -7,19 +7,24 @@ final class Renderer {
     private static var finishedCount = 0
     static var finished: Int { finishedLock.lock(); defer { finishedLock.unlock() }; return finishedCount }
     // Bound render-task memory as well as disabling cached intermediate buffers.
-    let context = CIContext(options: [.cacheIntermediates: false, .memoryTarget: 128])
+    let context: CIContext
+    init(memoryTarget: Int = 128) { context = CIContext(options: [.cacheIntermediates: false, .memoryTarget: memoryTarget]) }
     /// Renders one image on a context of its own, released with it. A context keeps the
     /// intermediate surfaces it has used for reuse, and full-size renders of different recipes
     /// need surfaces of many sizes: one shared export context grew past 1 GB within a few
     /// images. A context per image costs a few milliseconds and frees them after each image.
     static func renderAlone(_ art: Artwork, longEdge: Int) -> CGImage? {
         // Release the context before the caller encodes, not when its own pool drains.
-        autoreleasepool { Renderer().render(art, longEdge: longEdge) }
+        // One 4800-pixel intermediate alone exceeds the usual target. Splitting it up to fit
+        // peaked above 5 GB and about one render in ten failed; with 1 GB none of 700 did.
+        autoreleasepool { Renderer(memoryTarget: longEdge > 2400 ? 1024 : 128).render(art, longEdge: longEdge) }
+    }
+    static func size(_ art: Artwork, longEdge: Int) -> (w: Int, h: Int) {
+        let ratio = art.ratio
+        return ratio >= 1 ? (longEdge, Int(Double(longEdge) / ratio)) : (Int(Double(longEdge) * ratio), longEdge)
     }
     func render(_ art: Artwork, longEdge: Int, bypass: Bool = false) -> CGImage? {
-        let ratio = art.ratio
-        let w = ratio >= 1 ? longEdge : Int(Double(longEdge) * ratio)
-        let h = ratio >= 1 ? Int(Double(longEdge) / ratio) : longEdge
+        let (w, h) = Self.size(art, longEdge: longEdge)
         let rect = CGRect(x: 0, y: 0, width: w, height: h)
         var composite = CIImage(color: CIColor(cgColor: art.background.cg)).cropped(to: rect)
         for layer in art.layers where layer.visible && layer.opacity > 0 {
@@ -77,7 +82,20 @@ final class Renderer {
                 composite = composite.clampedToExtent().applyingFilter("CIBumpDistortion", parameters: [kCIInputCenterKey: center, kCIInputRadiusKey: Double(longEdge) * 0.55, kCIInputScaleKey: warp.bulge]).cropped(to: rect)
             }
             if warp.pixel > 0.002 {
-                composite = composite.clampedToExtent().applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: max(1, warp.pixel * Double(longEdge) * 0.12), kCIInputCenterKey: center]).cropped(to: rect)
+                func blocks(_ image: CIImage, _ edge: Double, _ center: CIVector) -> CIImage {
+                    image.clampedToExtent().applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: max(1, warp.pixel * edge * 0.12), kCIInputCenterKey: center])
+                }
+                if longEdge <= 2400 { composite = blocks(composite, Double(longEdge), center).cropped(to: rect) }
+                else {
+                    // At 4800 pixels CIPixellate can leave transparent bands between blocks, depending on
+                    // the images it is chained to. Each block is one flat colour, so make them at 2400
+                    // and enlarge without smoothing.
+                    let f = 2400 / Double(longEdge)
+                    let small = composite.clampedToExtent().transformed(by: CGAffineTransform(scaleX: f, y: f))
+                    composite = blocks(small, 2400, CIVector(x: center.x * f, y: center.y * f))
+                        .cropped(to: CGRect(x: 0, y: 0, width: (Double(w) * f).rounded(.up), height: (Double(h) * f).rounded(.up)))
+                        .clampedToExtent().samplingNearest().transformed(by: CGAffineTransform(scaleX: 1 / f, y: 1 / f)).cropped(to: rect)
+                }
             }
             composite = Self.effects(art.effects, on: composite, rect: rect, focus: center)
             composite = composite.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: warp.saturation, kCIInputContrastKey: warp.contrast]).cropped(to: rect)

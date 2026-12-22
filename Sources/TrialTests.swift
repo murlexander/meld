@@ -215,6 +215,41 @@ enum TrialTests {
         }
     }
 
+    /// Solid, opaque sources of different shapes in distinct colours, so masks and fades visibly
+    /// change the result over a garish background.
+    static func solidSources() -> [PreparedMaterial] {
+        [(600, 400, Ink(0, 0.6, 0.2)), (400, 600, Ink(0.85, 0.75, 0.1)), (500, 500, Ink(0.1, 0.2, 0.7)),
+         (800, 200, Ink(0.9, 0.9, 0.9)), (240, 720, Ink(0.05, 0.05, 0.05))].map { w, h, ink in
+            let c = Renderer.canvas(w: w, h: h)!
+            c.setFillColor(ink.cg); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            return PreparedMaterial(Layer(name: "\(w)x\(h)", material: .image, image: SourceImage(c.makeImage()!), sourcePath: "/solid/\(w)x\(h)"))
+        }
+    }
+    /// Plans that together force every geometry, layering and surface stage.
+    static let forcedPlans: [StagePlan] = [
+        StagePlan(geometry: .mirror, layering: .luminosity, colour: .gradientMap, surface: .motionBlur),
+        StagePlan(geometry: .stretch, layering: .fade, colour: .posterize, surface: .zoomBlur),
+        StagePlan(geometry: .mirror, layering: .echo, colour: .paletteSwap, surface: .grain),
+        StagePlan(geometry: .stretch, layering: .blend, surface: .motionBlur)]
+    /// Whether transparency or the background shows. The background shows wherever two renders on
+    /// different backgrounds differ; this needs no colour thresholds, so grain, masks and colour
+    /// treatments can all stay on.
+    static func reveals(_ art: Artwork, render: (Artwork) -> CGImage) -> Bool {
+        func on(_ background: Ink) -> CGImage { var art = art; art.background = background; return render(art) }
+        let image = on(Ink(1, 0, 1)), other = on(Ink(0, 1, 1))
+        let magenta = image.dataProvider!.data! as Data, cyan = other.dataProvider!.data! as Data
+        return magenta.withUnsafeBytes { (m: UnsafeRawBufferPointer) -> Bool in
+            cyan.withUnsafeBytes { (c: UnsafeRawBufferPointer) -> Bool in
+                for y in 0..<image.height { for x in 0..<image.width {
+                    let o = y * image.bytesPerRow + x * 4
+                    if m[o + 3] < 255 || abs(Int(m[o]) - Int(c[o])) > 1 || abs(Int(m[o + 1]) - Int(c[o + 1])) > 1
+                        || abs(Int(m[o + 2]) - Int(c[o + 2])) > 1 { return true }
+                }}
+                return false
+            }
+        }
+    }
+
     /// Generated and varied layers always cover the canvas: no photo edges or background show.
     static func fullBleed(check: (Bool, String) -> Void) throws {
         // Independent of `Coverage`: map the canvas corners through the inverse of the
@@ -243,15 +278,7 @@ enum TrialTests {
         check(abs(Coverage.minimumCoverScale(canvasAspect: 1.4, imageAspect: 1.5, rotation: 0, x: 0, y: 0) - 1) < 1e-9,
               "scale 1 exactly covers the canvas without rotation or offset")
 
-        // Solid, opaque sources of different shapes over a garish background.
-        // Opaque sources in distinct colours, so masks and fades visibly change the result.
-        func solid(_ w: Int, _ h: Int, _ ink: Ink = Ink(0, 0.6, 0.2)) -> PreparedMaterial {
-            let c = Renderer.canvas(w: w, h: h)!
-            c.setFillColor(ink.cg); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            return PreparedMaterial(Layer(name: "\(w)x\(h)", material: .image, image: SourceImage(c.makeImage()!), sourcePath: "/solid/\(w)x\(h)"))
-        }
-        let materials = [solid(600, 400), solid(400, 600, Ink(0.85, 0.75, 0.1)), solid(500, 500, Ink(0.1, 0.2, 0.7)),
-                         solid(800, 200, Ink(0.9, 0.9, 0.9)), solid(240, 720, Ink(0.05, 0.05, 0.05))]
+        let materials = solidSources()
         func covered(_ art: Artwork) -> Bool {
             art.layers.filter(Coverage.applies).allSatisfy { layer in
                 brute(r: art.ratio, k: Coverage.aspect(of: layer, canvas: art.ratio), scale: layer.scale,
@@ -306,26 +333,8 @@ enum TrialTests {
               "long style sequences stay balanced")
 
         let renderer = Renderer()
-        // The background shows wherever two renders on different backgrounds differ; this needs
-        // no colour thresholds, so grain, masks and colour treatments can all stay on.
-        func pixels(_ art: Artwork, _ background: Ink, edge: Int, bypass: Bool) -> (Data, CGImage) {
-            var art = art; art.background = background
-            let image = renderer.render(art, longEdge: edge, bypass: bypass)!
-            return (image.dataProvider!.data! as Data, image)
-        }
         func reveals(_ art: Artwork, bypass: Bool = false, edge: Int = 160) -> Bool {
-            let (magenta, image) = pixels(art, Ink(1, 0, 1), edge: edge, bypass: bypass)
-            let (cyan, _) = pixels(art, Ink(0, 1, 1), edge: edge, bypass: bypass)
-            return magenta.withUnsafeBytes { (m: UnsafeRawBufferPointer) -> Bool in
-                cyan.withUnsafeBytes { (c: UnsafeRawBufferPointer) -> Bool in
-                    for y in 0..<image.height { for x in 0..<image.width {
-                        let o = y * image.bytesPerRow + x * 4
-                        if m[o + 3] < 255 || abs(Int(m[o]) - Int(c[o])) > 1 || abs(Int(m[o + 1]) - Int(c[o + 1])) > 1
-                            || abs(Int(m[o + 2]) - Int(c[o + 2])) > 1 { return true }
-                    }}
-                    return false
-                }
-            }
+            Self.reveals(art) { renderer.render($0, longEdge: edge, bypass: bypass)! }
         }
         var clean = true
         for (i, base) in composed.enumerated() where i % 18 == 0 {
@@ -334,11 +343,7 @@ enum TrialTests {
         }
         check(clean, "rendered generations and their variations never reveal the background, with or without distortions")
         // Every geometry, layering and surface stage, in every style and shape, off-centre.
-        let forced: [StagePlan] = [
-            StagePlan(geometry: .mirror, layering: .luminosity, colour: .gradientMap, surface: .motionBlur),
-            StagePlan(geometry: .stretch, layering: .fade, colour: .posterize, surface: .zoomBlur),
-            StagePlan(geometry: .mirror, layering: .echo, colour: .paletteSwap, surface: .grain),
-            StagePlan(geometry: .stretch, layering: .blend, surface: .motionBlur)]
+        let forced = forcedPlans
         var stagesClean = true, seen = Set<String>()
         for (k, aspect) in ["Square", "Portrait", "Landscape"].enumerated() {
             for style in CompositionStyle.allCases {
