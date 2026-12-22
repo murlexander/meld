@@ -15,16 +15,13 @@ struct StudioView: View {
             }
         }.frame(minWidth: 1050, minHeight: 700)
             .tint(.meldAccent).accentColor(.meldAccent)
-            .alert("Meld", isPresented: Binding(get: { studio.error != nil }, set: { if !$0 { studio.error = nil } })) {
-                Button("OK") { studio.error = nil }
-            } message: { Text(studio.error ?? "") }
+            .problemAlert(studio)
     }
 }
 
 struct RefinementView: View {
     @Bindable var studio: Studio
     @ViewState private var dropTarget = false
-    @ViewState private var statusHint: String?
     @FocusState private var editingName: Bool
     var body: some View {
         NavigationSplitView(columnVisibility: Binding(get: { studio.layersShown ? .all : .detailOnly }, set: { studio.layersShown = $0 != .detailOnly })) {
@@ -41,13 +38,6 @@ struct RefinementView: View {
             Inspector(studio: studio, editingName: $editingName).inspectorColumnWidth(280)
         }
         .navigationTitle("")
-        .onChange(of: studio.status) { _, message in statusHint = message }
-        .onChange(of: studio.sessionProblem, initial: true) { _, problem in if let problem { statusHint = problem } }
-        .task(id: statusHint) {
-            guard statusHint != nil else { return }
-            do { try await Task.sleep(for: .seconds(4)); statusHint = nil }
-            catch { } // A newer message restarts the timer.
-        }
         .onOpenURL { url in
             studio.importImages([url])
         }
@@ -158,15 +148,8 @@ struct RefinementView: View {
                     .background(.regularMaterial, in: Capsule()).padding(.top, 20).allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .bottom) {
-            if studio.materialsBusy || studio.rendering || studio.exporting || statusHint != nil {
-                HStack(spacing: 6) {
-                    if studio.materialsBusy || studio.rendering || studio.exporting { ProgressView().controlSize(.mini) }
-                    Text(studio.importing ? "Adding images…" : studio.readingPhotos ? "Reading photos…" : studio.exporting ? "Exporting…" : studio.rendering ? "Updating…" : statusHint ?? "")
-                }.font(.caption).lineLimit(2).padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule()).padding(8).padding(.bottom, 48).allowsHitTesting(false)
-            }
-        }
+        // Above the zoom capsule. The picture keeps its size.
+        .overlay(alignment: .bottom) { MessageBar(studio: studio).padding(.bottom, 56) }
         .onDrop(of: [.fileURL], isTargeted: $dropTarget) { providers in
             // Files dropped together are opened together: several recipes make one row.
             let waiting = DispatchGroup(); var urls: [URL] = []
@@ -193,10 +176,10 @@ private struct RefinementToolbar: View, Equatable {
     var body: some View {
         Color.clear.toolbar {
             if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .principal) { Title(studio: studio) }
+                ToolbarItem(placement: .principal) { StatusLine(studio: studio) }
                     .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .principal) { Title(studio: studio) }
+                ToolbarItem(placement: .principal) { StatusLine(studio: studio) }
             }
             ToolbarItem(placement: .navigation) {
                 Button { studio.showTrials() } label: { Label("Previews", systemImage: "square.grid.2x2") }
@@ -223,12 +206,6 @@ private struct RefinementToolbar: View, Equatable {
         }
     }
 
-    private struct Title: View {
-        var studio: Studio
-        var body: some View {
-            Text(studio.activeTitle ?? "Meld").font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
     private struct Neighbours: View {
         var studio: Studio
         var body: some View {

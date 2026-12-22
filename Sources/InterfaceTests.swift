@@ -28,6 +28,7 @@ enum InterfaceTests {
         folder(studio, photos: photos, root: root)
         try adjusted(studio, root: root)
         original(studio)
+        try messages(studio, root: root)
     }
     private static func make(_ studio: Studio, _ count: Int = 6) { studio.makeTrials(count: count); wait { !studio.makingTrials } }
 
@@ -116,5 +117,49 @@ enum InterfaceTests {
         check(studio.canvasLabel == "Original · Notan", "Original and Notan are labelled together")
         studio.setStudy(.colour); studio.showOriginal(false); studio.showTrials()
         check(studio.canvasLabel == nil, "the picture in colour has no label")
+    }
+
+    private static func messages(_ studio: Studio, root: URL) throws {
+        var heard: [String] = []
+        let announce = studio.announce
+        studio.announce = { heard.append($0) }
+        let id = studio.orderedTrials[0].id, trial = studio.orderedTrials[0]
+        func export(_ name: String) throws {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            studio.exportTrials([trial], to: folder); wait { !studio.exportingTrials }
+        }
+        try export("one")
+        let first = studio.result
+        check(first?.text == "Exported 1 picture" && first?.files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) } == true && heard == ["Exported 1 picture"],
+              "an export leaves one message with its folder, announced once")
+        studio.gridSelection = studio.orderedTrials[1].id; studio.openTrial(id)
+        studio.change("contrast") { $0.warp.contrast = 1.1 }; studio.copyColour(Ink(0, 0, 0))
+        check(studio.result == first && studio.confirmation == "Copied #000000", "looking, editing and copying leave the export message alone")
+        studio.showTrials()
+        studio.exportTrials([trial], to: root.appendingPathComponent("one")); let during = studio.result
+        wait { !studio.exportingTrials }
+        check(during == nil && studio.result != nil && studio.result != first, "the next export replaces the message")
+        studio.makeVariations(of: id, count: 12)
+        check(studio.result == nil, "a new row takes the export message away")
+        heard = []; studio.stop()
+        check(!studio.makingTrials && heard.count == 1 && heard[0].hasPrefix("Stopped") && studio.error == nil, "stopped work is announced once and is not a problem")
+        heard = []; studio.setSourceFolder(root.appendingPathComponent("gone")); make(studio)
+        check(studio.error?.choosesFolder == true && studio.error?.title.contains("gone") == true && heard.isEmpty, "a folder that can't be read is named, and can be chosen again")
+        studio.error = nil; studio.announce = announce
+        studio.setSourceFolder(root.appendingPathComponent("photos"))
+
+        // Session messages outlive other work.
+        let home = root.appendingPathComponent("damaged"), session = home.appendingPathComponent("Session/session.json")
+        try FileManager.default.createDirectory(at: session.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: session)
+        let store = SessionStore(home), damaged = Studio(restoreSource: false, starter: false, session: store)
+        let note = damaged.sessionNote
+        damaged.setSourceFolder(root.appendingPathComponent("photos")); make(damaged); damaged.gridSelection = damaged.orderedTrials[2].id
+        check(note != nil && damaged.sessionNote == note && damaged.error == nil, "a problem with the last session stays on screen, without an alert, while work goes on")
+        let second = SessionStore(home), copy = Studio(restoreSource: false, starter: false, session: second)
+        copy.setSourceFolder(root.appendingPathComponent("photos")); make(copy)
+        check(copy.sessionProblem != nil && copy.sessionNote == nil, "a session that isn't saved says so for as long as that is true")
+        second.release(); store.release()
     }
 }

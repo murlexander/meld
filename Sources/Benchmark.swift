@@ -44,7 +44,7 @@ enum Benchmark {
             let first = Date().timeIntervalSince(start)
             wait { !studio.makingTrials }
             let all = Date().timeIntervalSince(start)
-            guard studio.trials.count == 36 else { fputs("FAIL: \(studio.trials.count) previews; \(studio.error ?? "")\n", stderr); exit(1) }
+            guard studio.trials.count == 36 else { fputs("FAIL: \(studio.trials.count) previews; \(studio.error?.description ?? "")\n", stderr); exit(1) }
             let afterSet = footprint()
             let openStart = Date()
             studio.openTrial(studio.trials[0].id)

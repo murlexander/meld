@@ -144,12 +144,12 @@ enum SessionTests {
         let count = studio.trials.count, picks = studio.favouriteTrials.count, pick = studio.trials.first { studio.favouriteTrials.contains($0.id) }!
         check(studio.error == nil && count > 0 && studio.photoProblems.isEmpty, "a session returns without its photographs and without a message")
         attempt(studio, pick.id)
-        check(studio.stage == .previews && studio.error?.contains("can’t be found") == true && studio.error?.contains(pick.title) == true, "opening a preview whose photo is missing says so and stays in the grid")
-        check(studio.error?.contains("choose their new folder") == true, "the message says what to do when the photos were moved")
+        check(studio.stage == .previews && studio.error?.description.contains("can’t be found") == true && studio.error?.description.contains(pick.title) == true, "opening a preview whose photo is missing says so and stays in the grid")
+        check(studio.error?.description.contains("choose their new folder") == true, "the message says what to do when the photos were moved")
         wait { studio.trials.allSatisfy { studio.problem(with: $0) != nil } }
         check(studio.trials.count == count && studio.favouriteTrials.count == picks, "previews with missing photos stay, each with its reason")
         studio.error = nil
-        check(try export(studio, "export-missing").isEmpty && studio.error?.contains("not exported") == true && studio.error?.contains(pick.title) == true
+        check(try export(studio, "export-missing").isEmpty && studio.error?.title == "\(studio.favouriteTrials.count) of \(counted(studio.favouriteTrials.count, "pick")) weren’t exported" && studio.result == nil && studio.error?.choosesFolder == true && studio.error?.description.contains(pick.title) == true
               && (try fm.contentsOfDirectory(atPath: root.appendingPathComponent("export-missing").path)).isEmpty, "an export names the picks it can't make and leaves no empty folder")
         studio.error = nil; studio.makeVariations(of: pick.id); wait { studio.error != nil }
         check(!studio.makingTrials && studio.trials.count == count, "variations of a preview with a missing photo are refused")
@@ -187,7 +187,7 @@ enum SessionTests {
         try fm.copyItem(at: root.appendingPathComponent("photos").appendingPathComponent(try fm.contentsOfDirectory(atPath: photos.path).first { $0 != victim.lastPathComponent }!), to: victim)
         let uses = studio.trials.first { $0.number == again.number }!, other = studio.trials.first { !$0.waiting.contains { $0.path == victim.path } }
         attempt(studio, uses.id)
-        check(studio.stage == .previews && studio.error?.contains("\(victim.lastPathComponent) has changed") == true, "a changed photo is named and its preview is not opened")
+        check(studio.stage == .previews && studio.error?.description.contains("\(victim.lastPathComponent) has changed") == true, "a changed photo is named and its preview is not opened")
         if let other { attempt(studio, other.id); check(studio.stage == .refine, "previews without the changed photo still open"); studio.showTrials() }
         try fm.removeItem(at: victim); try fm.moveItem(at: spare, to: victim)
         attempt(studio, uses.id)
@@ -232,7 +232,7 @@ enum SessionTests {
         var footprints: [Double] = []
         let outcome = TrialExporter.write(picks, into: output, photos: PhotoReader(folder: nil, known: [:]), cancelled: { false }) { _ in footprints.append(Benchmark.footprint().now) }
         print("  footprint after every tenth of 60 restored picks: " + stride(from: 9, to: footprints.count, by: 10).map { String(format: "%.0f", footprints[$0]) }.joined(separator: ", ") + " MB")
-        check(outcome.exported.count == 60 && outcome.problems == nil && outcome.exported.allSatisfy { !$0.waiting.isEmpty }, "exported picks don't keep their photographs")
+        check(outcome.exported.count == 60 && outcome.problem(of: 60) == nil && outcome.exported.allSatisfy { !$0.waiting.isEmpty }, "exported picks don't keep their photographs")
         // The reader itself keeps 24.
         check(footprints[50...].min()! - footprints[25...34].min()! < 200, "exporting many restored picks doesn't accumulate memory")
         try fm.removeItem(at: folder); try fm.removeItem(at: output)
@@ -324,27 +324,27 @@ enum SessionTests {
             change(&json); return try JSONSerialization.data(withJSONObject: json)
         }
         let whole = try launch(nil), count = whole.studio.trials.count
-        check(whole.studio.error == nil && whole.aside.isEmpty && count > 5, "an intact session is not set aside")
+        check(whole.studio.sessionNote == nil && whole.aside.isEmpty && count > 5, "an intact session is not set aside")
         let newer = try edited { $0["format"] = 2 }
         for (data, reason, name) in [(Data("{ not a session".utf8), "can’t be read", "a damaged"), (good.prefix(good.count / 2), "can’t be read", "a half-written"),
                                      (Data(), "can’t be read", "an empty"), (newer, "newer Meld", "a newer")] {
             let result = try launch(data)
-            check(try result.studio.trials.isEmpty && result.studio.stage == .material && result.studio.error?.contains(reason) == true && result.aside.count == 1
+            check(try result.studio.trials.isEmpty && result.studio.stage == .material && result.studio.sessionNote?.contains(reason) == true && result.aside.count == 1
                   && Data(contentsOf: result.aside[0].appendingPathComponent("session.json")) == data
                   && fm.contentsOfDirectory(atPath: result.aside[0].appendingPathComponent("Thumbnails").path).count >= count,
                   "\(name) session is set aside whole and Meld starts empty")
             result.store.release()
             let next = open(result.folder)
-            check(next.studio.error == nil, "\(name) session is reported once"); next.store.release()
+            check(next.studio.sessionNote == nil, "\(name) session is reported once"); next.store.release()
         }
         func picture(_ json: inout [String: Any], _ index: Int, _ change: (inout [String: Any]) -> Void) {
             var pictures = json["pictures"] as! [[String: Any]]; change(&pictures[index]); json["pictures"] = pictures
         }
         let one = try launch(try edited { json in picture(&json, 1) { p in var art = p["original"] as! [String: Any], warp = art["warp"] as! [String: Any]; warp["wave"] = 1e9; art["warp"] = warp; p["original"] = art } })
-        check(one.studio.trials.count == count - 1 && one.studio.error?.hasPrefix("1 picture of your last session") == true && one.aside.count == 1, "one damaged picture doesn't take the others with it")
+        check(one.studio.trials.count == count - 1 && one.studio.sessionNote?.hasPrefix("1 picture of your last session") == true && one.aside.count == 1, "one damaged picture doesn't take the others with it")
         one.studio.saveNow(); one.store.release()
         let next = open(one.folder)
-        check(next.studio.error == nil && next.studio.trials.count == count - 1, "the rest of a damaged session is saved again"); next.store.release()
+        check(next.studio.sessionNote == nil && next.studio.trials.count == count - 1, "the rest of a damaged session is saved again"); next.store.release()
         let unreadable = try launch(try edited { json in picture(&json, 1) { $0["number"] = "two" } })
         check(unreadable.studio.trials.count == count - 1 && unreadable.aside.count == 1, "one picture that can't be decoded doesn't take the others with it"); unreadable.store.release()
         for key in ["groups", "photos"] {
@@ -355,12 +355,12 @@ enum SessionTests {
             let numbers = studio.trials.map(\.number), rows = Set(studio.groups.map(\.id))
             let broken = studio.trials.filter { $0.waiting.contains { $0.bytes == 0 } }
             check(numbers == whole.studio.trials.map(\.number) && studio.favouriteTrials.count == whole.studio.favouriteTrials.count && studio.trials.allSatisfy { rows.contains($0.group) }
-                  && studio.orderedTrials.count == count && studio.error?.hasPrefix("Part of your last session") == true && result.aside.count == 1, "one damaged entry in \(key) loses no picture and no pick")
+                  && studio.orderedTrials.count == count && studio.sessionNote?.hasPrefix("Part of your last session") == true && result.aside.count == 1, "one damaged entry in \(key) loses no picture and no pick")
             check(key == "groups" ? broken.isEmpty && studio.groups.contains { $0.title == "Restored previews" }
                   : !broken.isEmpty && broken.count < count && broken.allSatisfy { $0.thumbnail.width > 100 }, "only what depends on the damaged entry in \(key) changes")
             studio.saveNow(); result.store.release()
             let next = open(result.folder)
-            check(next.studio.error == nil && next.studio.trials.map(\.number) == numbers, "a session with a repaired entry in \(key) is saved whole"); next.store.release()
+            check(next.studio.sessionNote == nil && next.studio.trials.map(\.number) == numbers, "a session with a repaired entry in \(key) is saved whole"); next.store.release()
         }
         let numbers = try launch(try edited { $0["nextNumber"] = Int.max; $0["nextGroup"] = -5; $0["sets"] = Int.min; $0["aspect"] = "Round" })
         check(numbers.studio.trials.count == count && numbers.studio.batchAspect == "Square", "impossible counters are replaced")

@@ -110,7 +110,7 @@ enum RecipeTests {
         dropped.importImages(cards); wait { !dropped.makingTrials && !dropped.importing }
         check(dropped.error == nil && dropped.trials.count == 3 && dropped.groups.map(\.title) == ["Recipes"], "recipes dropped on the window open as recipes, together in one row")
         dropped.importImages([cards[0], photos[0]]); wait { !dropped.makingTrials && !dropped.importing }
-        check(dropped.error?.contains("Only the recipes") == true && dropped.trials.count == 4, "a photo dropped with a recipe is named as left out")
+        check(dropped.error?.description.contains("Only the recipes") == true && dropped.trials.count == 4, "a photo dropped with a recipe is named as left out")
         let byTitle = chosen.sorted { "\($0.title).recipe.json" < "\($1.title).recipe.json" }
         check(zip(other.trials, byTitle).allSatisfy { $0.style == $1.style && sameRecipe($0.art, $1.art) && $0.original == $0.art },
               "a reopened recipe has its adjustments and starts as its own original")
@@ -139,11 +139,11 @@ enum RecipeTests {
         let renamed = root.appendingPathComponent("One picture 2.png")
         check(try studio.error == nil && !FileManager.default.fileExists(atPath: singleURL.path) && (Data(contentsOf: RecipeCard.url(beside: singleURL))) == keptCard
               && (Data(contentsOf: renamed)) == singlePNG && (RecipeCard(contentsOf: RecipeCard.url(beside: renamed)).output.file) == "One picture 2.png"
-              && studio.status == "Exported One picture 2.png, because One picture.recipe.json already exists", "a new PNG never replaces another picture's recipe card, and the status gives its name")
+              && studio.result?.text == "Exported One picture 2.png, because One picture.recipe.json already exists", "a new PNG never replaces another picture's recipe card, and the status gives its name")
         try singlePNG.write(to: singleURL)
         studio.change("test") { $0.warp.contrast = 1.3 }
         studio.export(to: singleURL); wait { !studio.exporting }
-        check(try studio.error == nil && studio.status == "Exported One picture.png" && (RecipeCard(contentsOf: RecipeCard.url(beside: singleURL)).art.warp.contrast) == 1.3
+        check(try studio.error == nil && studio.result?.text == "Exported One picture.png" && (RecipeCard(contentsOf: RecipeCard.url(beside: singleURL)).art.warp.contrast) == 1.3
               && (Data(contentsOf: singleURL)) != singlePNG, "replacing a PNG replaces its card too")
         studio.undo(); studio.export(to: singleURL); wait { !studio.exporting }
 
@@ -169,15 +169,15 @@ enum RecipeTests {
         var failing = chosen; failing[1].art.warp.contrast = 0.77
         let skipped = try export(studio, failing, "skipped")
         check(skipped.filter { $0.pathExtension == "png" }.count == 3 && skipped.contains { $0.lastPathComponent == "Contact sheet.png" }
-              && !skipped.contains { $0.lastPathComponent.hasPrefix(failing[1].title) } && studio.error == "1 pick couldn’t be rendered and was skipped: \(failing[1].title)."
-              && studio.status.hasPrefix("Exported 2 previews in"), "a pick that can't be rendered is skipped and named, and the rest is exported")
+              && !skipped.contains { $0.lastPathComponent.hasPrefix(failing[1].title) } && studio.error == Problem(title: "1 of 3 picks wasn’t exported", message: "1 pick couldn’t be rendered and was skipped: \(failing[1].title).")
+              && studio.result?.text == "Exported 2 pictures", "a pick that can't be rendered is skipped and named, and the rest is exported")
         studio.error = nil; studio.renderExport = Renderer.renderAlone
 
         // Refusals name the reason and leave the session alone.
         func refused(_ url: URL, _ reason: String, _ message: String) {
             let trials = studio.trials.map(\.id), picks = studio.favouriteTrials, groups = studio.groups
             studio.openRecipes([url]); wait { !studio.makingTrials }
-            check(studio.error?.contains(reason) == true && studio.trials.map(\.id) == trials && studio.favouriteTrials == picks && studio.groups == groups, message)
+            check(studio.error?.description.contains(reason) == true && studio.trials.map(\.id) == trials && studio.favouriteTrials == picks && studio.groups == groups, message)
             studio.error = nil
         }
         func rewritten(_ name: String, _ change: (inout [String: Any]) -> Void) throws -> URL {
@@ -224,7 +224,7 @@ enum RecipeTests {
         try originals[(photos.firstIndex { $0.lastPathComponent == used.lastPathComponent }! + 1) % photos.count].write(to: used)
         refused(root.appendingPathComponent("One picture.recipe.json"), used.lastPathComponent, "a recipe with a replaced photograph is refused")
         let changed = try export(studio, chosen, "changed")
-        check(try changed.filter { $0.pathExtension == "json" }.contains { try !RecipeCard(contentsOf: $0).canReopen } && studio.status.contains("can’t be reopened"),
+        check(try changed.filter { $0.pathExtension == "json" }.contains { try !RecipeCard(contentsOf: $0).canReopen } && studio.result?.text.contains("can’t be reopened") == true,
               "an export whose photographs changed says its recipe can't be reopened")
         try bytes.write(to: used)
 

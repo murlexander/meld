@@ -34,8 +34,8 @@ struct StartView: View {
                     Button("Bring Back Previous Session") { studio.bringBackSession() }.buttonStyle(.bordered).accessibilityIdentifier("bring-back")
                 }
             }.controlSize(.large).frame(width: 360)
-            if let problem = studio.sessionProblem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom) { MessageBar(studio: studio).padding(.bottom, 16) }
             .background(Color(nsColor: .windowBackgroundColor))
             .overlay { if dropTarget { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.meldAccent, lineWidth: 3).padding(8) } }
             .dropDestination(for: URL.self) { urls, _ in studio.dropFolder(urls) } isTargeted: { dropTarget = $0 }
@@ -57,72 +57,62 @@ struct TrialsView: View {
     private var cellWidth: CGFloat { studio.thumbnailSize }
     private let spacing: CGFloat = 18, margin: CGFloat = 24
     var body: some View {
-        VStack(spacing: 0) {
-            Group {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        if studio.visibleTrials.isEmpty { emptyState } else {
-                            // Measure inside the scroll view so a visible scroller is excluded.
-                            grid.id(Self.top).background { GeometryReader { content in
-                                Color.clear
-                                    .onAppear { columns = columnCount(content.size.width) }
-                                    .onChange(of: content.size.width) { _, width in columns = columnCount(width) }
-                                    .onChange(of: studio.thumbnailSize) { _, _ in columns = columnCount(content.size.width) }
-                            }}
-                        }
-                    }
-                    .onChange(of: studio.gridSelection) { _, id in
-                        guard let id else { return }
-                        // The first preview brings the heading of its row into view. New rows start there.
-                        let first = id == studio.visibleTrials.first?.id
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
-                            if first { proxy.scrollTo(Self.top, anchor: .top) } else { proxy.scrollTo(id) }
-                        }
-                    }
-                    .task {
-                        // Wait for the first layout so the selected row exists before scrolling.
-                        try? await Task.sleep(for: .milliseconds(30))
-                        if let id = studio.gridSelection { proxy.scrollTo(id, anchor: .center) }
-                    }
+        ScrollViewReader { proxy in
+            ScrollView {
+                if studio.visibleTrials.isEmpty { emptyState } else {
+                    // Measure inside the scroll view so a visible scroller is excluded.
+                    grid.id(Self.top).background { GeometryReader { content in
+                        Color.clear
+                            .onAppear { columns = columnCount(content.size.width) }
+                            .onChange(of: content.size.width) { _, width in columns = columnCount(width) }
+                            .onChange(of: studio.thumbnailSize) { _, _ in columns = columnCount(content.size.width) }
+                    }}
                 }
             }
-            .focusable().focused($gridFocused).focusEffectDisabled()
-            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return, .space]) { press in
-                switch press.key {
-                case .leftArrow: studio.moveSelection(by: -1)
-                case .rightArrow: studio.moveSelection(by: 1)
-                case .upArrow: studio.moveSelectionVertically(-1, columns: columns)
-                case .downArrow: studio.moveSelectionVertically(1, columns: columns)
-                default: if let id = studio.gridSelection { studio.openTrial(id) }
+            .onChange(of: studio.gridSelection) { _, id in
+                guard let id else { return }
+                // The first preview brings the heading of its row into view. New rows start there.
+                let first = id == studio.visibleTrials.first?.id
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                    if first { proxy.scrollTo(Self.top, anchor: .top) } else { proxy.scrollTo(id) }
                 }
-                return .handled
             }
-            // Louppe's culling keys: F picks, D removes the pick.
-            // Russian-layout letters on the same keys (а, в, м) work too; Caps Lock is ignored.
-            .onKeyPress(characters: CharacterSet(charactersIn: "fdvFDVавмАВМ=")) { press in
-                if press.characters == "=" {
-                    guard press.modifiers.subtracting(.capsLock) == .command else { return .ignored }
-                    studio.zoomThumbnails(1); return .handled // ⌘= without Shift, as in Photos
-                }
-                guard press.modifiers.subtracting([.shift, .capsLock]).isEmpty, let id = studio.gridSelection else { return .ignored }
-                switch press.characters.lowercased() {
-                case "f", "а": studio.setPick(id, true)
-                case "d", "в": studio.setPick(id, false)
-                default: if studio.canMakeVariations { studio.makeVariations(of: id) }
-                }
-                return .handled
+            .safeAreaInset(edge: .bottom, spacing: 0) { MessageBar(studio: studio).padding(.bottom, studio.hasMessage ? 16 : 0) }
+            .task {
+                // Wait for the first layout so the selected row exists before scrolling.
+                try? await Task.sleep(for: .milliseconds(30))
+                if let id = studio.gridSelection { proxy.scrollTo(id, anchor: .center) }
             }
-            .onAppear { gridFocused = true }
-            Divider()
-            HStack {
-                if let problem = studio.sessionProblem {
-                    Label("\(problem) Export your picks before closing.", systemImage: "exclamationmark.triangle").help(problem)
-                } else { Text("New sets keep your picks. Meld reopens with this session.") }
-                Spacer()
-                Text("Double-click to refine · F to pick, D to unpick · V for variations · ⌘+ ⌘− to resize")
-            }.font(.caption).foregroundStyle(.secondary).padding(10)
-        }.background(Color(nsColor: .windowBackgroundColor)).navigationTitle("")
-            .background { TrialsToolbar(studio: studio).equatable() }
+        }
+        .focusable().focused($gridFocused).focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return, .space]) { press in
+            switch press.key {
+            case .leftArrow: studio.moveSelection(by: -1)
+            case .rightArrow: studio.moveSelection(by: 1)
+            case .upArrow: studio.moveSelectionVertically(-1, columns: columns)
+            case .downArrow: studio.moveSelectionVertically(1, columns: columns)
+            default: if let id = studio.gridSelection { studio.openTrial(id) }
+            }
+            return .handled
+        }
+        // Louppe's culling keys: F picks, D removes the pick.
+        // Russian-layout letters on the same keys (а, в, м) work too; Caps Lock is ignored.
+        .onKeyPress(characters: CharacterSet(charactersIn: "fdvFDVавмАВМ=")) { press in
+            if press.characters == "=" {
+                guard press.modifiers.subtracting(.capsLock) == .command else { return .ignored }
+                studio.zoomThumbnails(1); return .handled // ⌘= without Shift, as in Photos
+            }
+            guard press.modifiers.subtracting([.shift, .capsLock]).isEmpty, let id = studio.gridSelection else { return .ignored }
+            switch press.characters.lowercased() {
+            case "f", "а": studio.setPick(id, true)
+            case "d", "в": studio.setPick(id, false)
+            default: if studio.canMakeVariations { studio.makeVariations(of: id) }
+            }
+            return .handled
+        }
+        .onAppear { gridFocused = true }
+        .background(Color(nsColor: .windowBackgroundColor)).navigationTitle("")
+        .background { TrialsToolbar(studio: studio).equatable() }
     }
 
     private var emptyState: some View {
@@ -263,10 +253,10 @@ private struct TrialsToolbar: View, Equatable {
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .navigation) }
             ToolbarItem(placement: .navigation) { FilterPicker(studio: studio) }
             if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .principal) { TrialsStatus(studio: studio) }
+                ToolbarItem(placement: .principal) { StatusLine(studio: studio) }
                     .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .principal) { TrialsStatus(studio: studio) }
+                ToolbarItem(placement: .principal) { StatusLine(studio: studio) }
             }
             ToolbarItem { MakeButton(studio: studio) }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed) }
@@ -296,22 +286,6 @@ private struct TrialsToolbar: View, Equatable {
             }
             .pickerStyle(.segmented).tint(.meldFill).accessibilityIdentifier("filter")
             .help("Show all previews or only your picks")
-        }
-    }
-    private struct TrialsStatus: View {
-        var studio: Studio
-        var body: some View {
-            VStack(spacing: 2) {
-                Text("\(counted(studio.visibleTrials.count, "preview")) · \(counted(studio.favouriteTrials.count, "pick"))")
-                    .monospacedDigit()
-                HStack(spacing: 6) {
-                    if studio.makingTrials || studio.exportingTrials || studio.readingPhotos { ProgressView().controlSize(.mini) }
-                    Text(studio.readingPhotos ? "Reading photos…" : studio.exportingTrials
-                         ? "Exporting \(studio.trialExportProgress) of \(studio.trialExportTotal)…"
-                         : studio.trialMessage)
-                }
-            }.font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: 320).help(studio.trialMessage)
         }
     }
     private struct MakeButton: View {
