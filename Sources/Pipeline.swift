@@ -213,6 +213,8 @@ enum TrialExporter {
         var unavailable: [String] = []
         /// Titles of picks that could not be rendered; the others are still exported.
         var skipped: [String] = []
+        /// Titles of restored picks whose photographs can't be read, and why.
+        var missing: [(title: String, problem: PhotoReader.Problem)] = []
         /// A file that could not be written, which stops the export.
         var failure: Error?
 
@@ -224,6 +226,10 @@ enum TrialExporter {
                 parts.append("\(unavailable.count) of \(counted(exported.count, "pick")) \(unavailable.count == 1 ? "was" : "were") saved at 2400 px because the photos changed or can’t be read: \(names(Set(unavailable).sorted())).")
             }
             if !skipped.isEmpty { parts.append("\(counted(skipped.count, "pick")) couldn’t be rendered and \(skipped.count == 1 ? "was" : "were") skipped: \(names(skipped)).") }
+            if let first = missing.first {
+                let one = missing.count == 1
+                parts.append("\(counted(missing.count, "pick")) \(one ? "was" : "were") not exported: \(names(missing.map { $0.title })). \(first.problem.text) \(one ? "It stays" : "They stay") in Meld.")
+            }
             return parts.isEmpty ? nil : parts.joined(separator: " ")
         }
     }
@@ -237,7 +243,8 @@ enum TrialExporter {
     /// Renders and writes PNGs with their recipe cards. Cancellation stops new work and is
     /// checked again before encoding and writing; finished files are kept.
     static func write(_ chosen: [Trial], into folder: URL, size: ExportSize = .standard,
-                      render: @escaping (Artwork, Int) -> CGImage? = Renderer.renderAlone, cancelled: () -> Bool, progress: (Int) -> Void) -> Outcome {
+                      render: @escaping (Artwork, Int) -> CGImage? = Renderer.renderAlone, photos: PhotoReader? = nil,
+                      cancelled: () -> Bool, progress: (Int) -> Void) -> Outcome {
         var outcome = Outcome()
         // Encoding overlaps the next render; three lanes keep the GPU busy. Renders take
         // turns: each concurrent GPU render grew the retained footprint by about 250 MB.
@@ -245,7 +252,8 @@ enum TrialExporter {
         let renderLane = NSLock(), hashes = SourceHashes()
         Concurrent.ordered(chosen.count, width: size == .standard ? 3 : 1, stop: { cancelled() || outcome.failure != nil }) { i -> Result<(Trial, Written)?, Error> in
             Result { try autoreleasepool {
-                let trial = chosen[i]
+                // Restored picks read their photographs here and release them again, so memory stays bounded.
+                let trial = try photos?.filled(chosen[i]) ?? chosen[i]
                 guard let written = try write(trial, to: folder.appendingPathComponent("\(trial.title).png"), size: size, replacing: false,
                                               render: render, renderLane: renderLane, hashes: hashes, cancelled: cancelled) else { return nil }
                 return (thumbnailed(trial, from: written.image), written)
@@ -258,6 +266,8 @@ enum TrialExporter {
                 if written.enlarged { outcome.enlarged += 1 }
                 if let name = written.unavailable { outcome.unavailable.append(name) }
             case .success(nil): break
+            case .failure(let problem as PhotoReader.Problem): outcome.missing.append((chosen[i].title, problem))
+            case .failure(CocoaError.userCancelled): break
             case .failure(is RenderFailure): outcome.skipped.append(chosen[i].title)
             case .failure(let error): if outcome.failure == nil { outcome.failure = error }
             }

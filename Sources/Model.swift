@@ -104,6 +104,9 @@ struct Layer: Identifiable, Equatable {
     var material: Material
     var image: SourceImage? = nil
     var sourcePath: String? = nil
+    /// The photograph of a restored picture, until it has been read again. See `PhotoReader`.
+    var waiting: SourceOrigin? = nil
+    var origin: SourceOrigin? { image?.origin ?? waiting }
     var visible = true
     var opacity = 1.0
     var blend = Blend.normal

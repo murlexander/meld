@@ -31,6 +31,8 @@ final class Renderer {
         var composite = CIImage(color: CIColor(cgColor: art.background.cg)).cropped(to: rect)
         for layer in art.layers where layer.visible && layer.opacity > 0 {
             var source: CIImage?
+            // Never a picture without one of its photographs.
+            if layer.waiting != nil { return nil }
             if layer.material == .image, let image = layer.image {
                 source = longEdge <= 640 ? image.previewImage : image.fullImage
             }
