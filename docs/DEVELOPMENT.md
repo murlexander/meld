@@ -127,7 +127,7 @@ Live has a renderer of its own. Core Image needs 11 ms for a picture at 2560 × 
 
 **Sound** (`LiveSound.swift`). Sixty times a second, Live measures the loudness and three bands (20 to 200, 200 to 2500 and 2500 to 10,000 Hz) as four bytes. The picture sees nothing else, so these bytes are enough to repeat a performance. A follower adapts to quiet and loud sources and smooths the levels. Tests use generated signals and files, and must never open the microphone, because macOS would ask the owner.
 
-**Window** (`LiveSession.swift`). When the graphics card needs more than 80% of a frame's time, Live draws fewer pixels and enlarges them, down to half the width. It returns after half a minute of quiet.
+**Window** (`LiveSession.swift`). When the graphics card needs more than 80% of a frame's time, Live draws fewer pixels and enlarges them, down to half the width. It returns after half a minute of quiet. The window never waits for a photograph, so if one was still being read when its turn came, a video made from the saved performance shows it a little earlier than the window did.
 
 **Video** (`LiveFilm.swift`). `--render` runs the same show frame by frame into H.264, HEVC or ProRes. It writes in a hidden `.meld-` folder beside the target and moves the finished files into place. After a kill, that folder may stay.
 

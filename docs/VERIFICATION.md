@@ -1,5 +1,39 @@
 # Verification
 
+## Live, on the branch `live`, 23 December 2026
+
+Live is not in a release yet. All measurements are from an M2 Pro that was also busy with other work (load average 9 to 24).
+
+**Why Live has its own renderer.** Core Image needed these times for one finished picture, in milliseconds, under heavy load.
+
+| Size | Median | 99th percentile |
+| --- | ---: | ---: |
+| 1920 × 1080 | 7.5 | 25.1 |
+| 2560 × 1440 | 11.2 | 30.7 |
+| 2560 × 1440, Flow | 22.9 | 36.1 |
+| 3840 × 2160 | 23.2 | 55.5 |
+
+A frame at 60 per second has 16.7 ms, and a change between two pictures would need two of them.
+
+**Frame times of the Metal renderer.** `--live-benchmark` with 8 seconds per line, 480 frames, paced at 60 per second. The times are for the whole frame, from the start of the work to the end of the drawing.
+
+| Size | Median | 99th percentile | Frames over 16.7 ms |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 | 5.74 | 12.62 | 0 of 480 |
+| 2560 × 1440 | 8.45 | 10.53 | 0 of 480 |
+| 3024 × 1964 | 8.15 | 13.39 | 0 of 480 |
+| 3840 × 2160 | 11.41 | 18.88 | 49 of 480 |
+
+At 3840 × 2160 one frame in ten is late. In the window, Live lowers its resolution when that happens. The benchmark doesn't.
+
+**An hour.** 60 minutes of performance at 1920 × 1080 and 10 frames per second, drawn in 140 seconds, showed 352 pictures. Memory was 147 MB at the start, 198 MB after 15 minutes, 213 MB after 30 and 221 MB at the end, with a peak of 239 MB.
+
+**Flashes.** Starting from black and white pictures that alternate 1, 3 and 10 times a second, the picture on screen had no flashes. In the wildest play the test could make, there was at most one flash a second, in the whole picture and in any sixteenth of it. The three finished clips have none.
+
+**Checks.** The 826 checks of 0.9 and 72 new ones for Live passed on the release build, in seven parts. The new ones cover the sound analysis, the same seed giving the same frames, different frame rates giving the same performance, the likeness to Meld's own renderer in 16 recipes, saved performances, memory over 89 pictures, the keys, and the command with its videos, mistakes and Control-C. `--ui-snapshot` photographed the Live window with and without its controls, and the new button in the grid.
+
+**Not checked.** Nobody has played Live in full screen on a real display, so the frame times above come from drawing without a window. The microphone, music heard through the speakers, a second display or projector, VoiceOver and the Reduce Motion setting of macOS were not tried. The sound analysis was tested with generated sound and files.
+
 ## Version 0.9, 22 December 2026
 
 All 826 rendering and session checks passed on the release build, in one run. The 0.8 code passed 651. 129 of the new checks run the command line.

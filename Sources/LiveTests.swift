@@ -267,10 +267,10 @@ enum LiveTests {
         let session = LiveSession(program, material: { LiveFolder(urls, name: "photos", seed: settings.seed, ratio: $0, renderer: renderer) }, renderer: renderer, ratio: 16 / 9)
         check(session.sound == .off && !session.controls.shown && !session.controls.listening && !session.window.isVisible, "Live starts without sound and without controls")
         check(SelfTest.settle({ session.screen.step(0.1); return !session.titles.isEmpty }, step: 0.02), "the window's player gets its pictures")
-        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
-            session.window.key!(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], again: Bool = false) -> Bool {
+            session.window.key!(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: again, keyCode: code)!)
         }
-        check(key(49) && session.controls.held && key(126) && session.controls.wild > 0.45 && key(125) && key(125) && session.controls.wild < 0.35 && key(11) && session.controls.black && !session.controls.shown, "the keys steer and show nothing")
+        check(key(49) && key(49, again: true) && session.controls.held && key(126) && session.controls.wild > 0.45 && key(125) && key(125) && session.controls.wild < 0.35 && key(11) && session.controls.black && !session.controls.shown, "the keys steer and show nothing")
         check(!key(0) && !key(12, .command), "other keys are left to the app")
         session.screen.moved?(); check(session.controls.shown, "the controls come with the pointer")
         check(SelfTest.settle({ !session.controls.shown }, step: 0.1), "and go by themselves")

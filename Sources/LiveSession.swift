@@ -103,6 +103,8 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
             }
         }
         guard command.isEmpty else { return false }
+        // Only wilder and calmer go on while a key is held down.
+        if event.isARepeat, [124, 45, 49, 35, 11, 1, 3].contains(event.keyCode) { return true }
         switch event.keyCode {
         case 124, 45: act(.cue(.next))
         case 49: act(.cue(.hold))
