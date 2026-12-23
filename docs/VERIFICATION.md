@@ -19,20 +19,44 @@ A frame at 60 per second has 16.7 ms, and a change between two pictures would ne
 
 | Size | Median | 99th percentile | Frames over 16.7 ms |
 | --- | ---: | ---: | ---: |
-| 1920 × 1080 | 5.74 | 12.62 | 0 of 480 |
-| 2560 × 1440 | 8.45 | 10.53 | 0 of 480 |
-| 3024 × 1964 | 8.15 | 13.39 | 0 of 480 |
-| 3840 × 2160 | 11.41 | 18.88 | 49 of 480 |
+| 1920 × 1080 | 5.34 | 11.73 | 0 of 480 |
+| 2560 × 1440 | 8.68 | 12.98 | 0 of 480 |
+| 3024 × 1964 | 8.32 | 10.87 | 1 of 480 |
+| 3840 × 2160 | 11.53 | 14.57 | 1 of 480 |
 
-At 3840 × 2160 one frame in ten is late. In the window, Live lowers its resolution when that happens. The benchmark doesn't.
+**An hour.** `--live-benchmark <folder> --soak 3600` plays an hour at 1080p with nine photographs, faster than real time and with ten of the 60 frames a second drawn. It showed 329 pictures and passed over none, with no problems. Each picture was on for 3 to 20 seconds. Memory was 164 MB at the start, 193 MB after a quarter of an hour, 221 MB at the end and 228 MB at its peak.
 
-**An hour.** 60 minutes of performance at 1920 × 1080 and 10 frames per second, drawn in 140 seconds, showed 352 pictures. Memory was 147 MB at the start, 198 MB after 15 minutes, 213 MB after 30 and 221 MB at the end, with a peak of 239 MB.
+**Flashes.** `--live-benchmark <folder> --flashes 16` plays the worst case at 60 frames a second: the wildest setting, Next every second, and either silence or three beats a second. It counts general and saturated red flashes in the finished frames, as WCAG 2.2 defines them, in squares of 1/160 of the width. The number is the largest share of any field of ten degrees that flashed more than three times within one second. A field is a third of the picture each way, and the usual limit is 25%. Each cell shows general flashes and then red ones, in percent.
 
-**Flashes.** Starting from black and white pictures that alternate 1, 3 and 10 times a second, the picture on screen had no flashes. In the wildest play the test could make, there was at most one flash a second, in the whole picture and in any sixteenth of it. The three finished clips have none.
+| Seed | Before, silent | After, silent | Before, beat | After, beat |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 98.6 / 0.0 | 1.3 / 0.0 | 99.4 / 4.1 | 0.9 / 0.1 |
+| 2 | 100.0 / 0.0 | 0.6 / 1.8 | 100.0 / 0.1 | 0.7 / 2.8 |
+| 3 | 77.5 / 0.0 | 0.5 / 0.1 | 76.2 / 0.9 | 0.4 / 1.2 |
+| 4 | 99.8 / 0.0 | 0.8 / 0.0 | 98.3 / 0.0 | 1.0 / 0.0 |
+| 5 | 95.0 / 3.6 | 1.7 / 0.0 | 95.7 / 9.0 | 0.9 / 1.1 |
+| 6 | 100.0 / 0.3 | 0.2 / 0.1 | 100.0 / 0.6 | 0.5 / 1.5 |
+| 7 | 99.7 / 10.7 | 0.5 / 0.0 | 99.9 / 22.8 | 0.7 / 0.0 |
+| 8 | 99.5 / 2.3 | 0.6 / 0.1 | 99.2 / 5.3 | 0.8 / 0.3 |
+| 9 | 79.2 / 0.0 | 0.5 / 0.0 | 81.1 / 0.6 | 0.9 / 0.2 |
+| 10 | 70.1 / 0.1 | 0.3 / 0.0 | 62.5 / 0.3 | 1.3 / 0.0 |
+| 11 | 93.7 / 4.3 | 0.8 / 0.0 | 91.6 / 3.3 | 0.5 / 0.5 |
+| 12 | 83.7 / 23.6 | 1.8 / 0.2 | 89.5 / 87.9 | 1.1 / 0.3 |
 
-**Checks.** The 826 checks of 0.9 and 72 new ones for Live passed on the release build, in seven parts. The new ones cover the sound analysis, the same seed giving the same frames, different frame rates giving the same performance, the likeness to Meld's own renderer in 16 recipes, saved performances, memory over 89 pictures, the keys, and the command with its videos, mistakes and Control-C. `--ui-snapshot` photographed the Live window with and without its controls, and the new button in the grid.
+In all 56 runs after the change, with seeds 1 to 20 of ten paintings and seeds 1 to 8 of nine water photographs, the largest share was 2.8% for general flashes and 2.8% for red. In square fields of a third, a half and all of the height it stayed below 4.4%. Twenty seeds of the self-test's own photographs, which are hard patterns, reached 3.6% in 40 more runs, and 5.4% in the squares. With Black and Palette pressed as well, and a sound that beats 7.5 times a second, the self-test measured 4.7%. The finished clips have 0.1%, 0.1% and, with music at 60, 1.7%. An independent review measured 33% and 54% before the change, with larger squares. Smaller squares give larger numbers: at 1/320 of the width, which is less than the 0.1 degrees that WCAG leaves out as fine pattern, up to 57% of a field still flickers. Pictures were 640 × 360, other photographs can give other numbers, and none of this says that Live is safe for anyone.
 
-**Not checked.** Nobody has played Live in full screen on a real display, so the frame times above come from drawing without a window. The microphone, music heard through the speakers, a second display or projector, VoiceOver and the Reduce Motion setting of macOS were not tried. The sound analysis was tested with generated sound and files.
+**Checks.** The 826 checks of 0.9 and 116 for Live passed on the release build, in seven parts. The checks for Live cover the sound analysis, a stalled and a replaced microphone, the same seed giving the same frames, saved performances of both formats, lost photographs that come back, a slow drive, the likeness to Meld's own renderer in 16 recipes, tempo, cuts between recipes of six layers, flashes, memory over 89 pictures, the keys, a drawing failure, paused music, and the command with its videos, mistakes and Control-C. With the old way of making room for sheets put back, one frame changed by 17.5% more than the frames beside it. Now it is 0.5%.
+
+**The faults of the first version.** An independent review found them, and the same commands were run with the old build and the new one.
+
+| | Before | After |
+| --- | --- | --- |
+| Control-C before the first still | crash, exit 133, a hidden folder is left | exit 3 with JSON, nothing left |
+| Mono sound at 8, 11.025, 16 and 22.05 kHz | exit 1, no video | AAC at 48 or 44.1 kHz |
+| A link that leads nowhere as the target | the finished video is thrown away | refused before drawing |
+| White symbols over a white picture | 2.3 : 1, measured by the review | 9.7 : 1, text and symbols |
+
+**Not checked.** Nobody has played Live in full screen on a real display, so the frame times come from drawing without a window. The real microphone, music heard through the speakers, a second display or projector, a drive that is really unplugged, VoiceOver and the Reduce Motion setting of macOS were not tried. Tests stand in for the microphone and the drive. A disk that fills while the video is being encoded still loses that video, and Meld says so.
 
 ## Version 0.9, 22 December 2026
 

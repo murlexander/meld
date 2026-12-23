@@ -33,7 +33,7 @@ The interface uses native macOS controls, Liquid Glass on macOS 26 or later, and
 
 ## Live
 
-**Play Live** (⌘L) turns your picks into one moving picture that fills the screen. Without picks it plays the whole folder. If a second display or a projector is connected, it opens there. Each picture lasts about half a minute and soaks into the next one, while flow, vortex, strips, cells, dots, mirrors and colours change at their own pace. It goes on until you end it.
+**Play Live** (⌘L) turns your picks into one moving picture that fills the screen. Without picks it plays the whole folder. If a second display or a projector is connected, it opens there. A picture lasts about half a minute and soaks into the next one. Some come quickly and go, and others stay for a minute and only drift. It goes on until you end it. If a drive with your photos is disconnected, Live goes on with the photos it still has and uses the others again when they are back.
 
 No controls are on the screen unless the pointer moves. The keys work all the time:
 
@@ -51,9 +51,11 @@ No controls are on the screen unless the pointer moves. The keys work all the ti
 
 Live can follow sound. Choose the microphone or a music file in its Sound menu. Low notes swell and twist the picture, the middle moves the flow, high notes brighten the colour, and loudness sets the pace. Sound is off when Live starts, and macOS asks before Meld first uses the microphone. Meld never stores the sound, only how loud it was.
 
-A saved performance is a small file with the seed, the settings, the keys you pressed and what Live heard. `./meld live "<file>"` plays it again, and with `--render` it becomes a video in any size, up to a ProRes master. It contains the file paths of your photos.
+A saved performance is a small file with the seed, the settings, the keys you pressed and what Live heard. `./meld live "<file>"` plays it again, and with `--render` it becomes a video in any size, up to a ProRes master. It contains the file paths of your photos. If you end Live without saving, Meld keeps the performance in `~/Library/Application Support/Meld Live` and tells you. The last ten are there.
 
-Live can’t strobe. The light of the picture may rise only slowly, so there are always fewer than three flashes a second, whatever you play. If Reduce Motion is on in System Settings, Live moves at about a third of the speed and changes less often.
+Live limits flashing. The whole picture brightens only slowly. Where many small parts of it flicker at once, each of them may become clearly lighter or redder only about twice a second. Measured at the wildest setting with a new picture every second, at most 6% of any ten-degree field of view flashed more than three times in a second. The usual limit is 25%. This is a measurement and not a promise for people who are sensitive to flashing light. [Verification](docs/VERIFICATION.md) has the numbers.
+
+If Reduce Motion is on in System Settings, Live moves at about a third of the speed and changes less often.
 
 ## Command line
 
