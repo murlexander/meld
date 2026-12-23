@@ -1,7 +1,7 @@
 /// The text of `meld help`. An agent should need nothing else, so it names every option, range,
 /// default, output field and recipe setting. `CommandTests` compares it with the code.
 enum CommandHelp {
-    static let commands = ["make", "vary", "adjust", "render", "info", "help"]
+    static let commands = ["make", "vary", "adjust", "render", "info", "live", "help"]
 
     /// The help on one command or on recipes, or all of it. Nil for an unknown topic.
     static func text(_ topic: String?) -> String? {

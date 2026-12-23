@@ -74,7 +74,7 @@ final class CommandOutput {
     }
     /// The folder among `folders` that is `url` or contains it. Files are compared by identity, so links
     /// and upper or lower case make no difference.
-    private static func container(of url: URL, among folders: [URL]) -> URL? {
+    static func container(of url: URL, among folders: [URL]) -> URL? {
         func identity(_ path: String) -> [UInt64]? { var s = stat(); return stat(path, &s) == 0 ? [UInt64(bitPattern: Int64(s.st_dev)), s.st_ino] : nil }
         var existing = url.path
         while existing != "/", identity(existing) == nil { existing = (existing as NSString).deletingLastPathComponent }

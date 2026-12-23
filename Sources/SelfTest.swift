@@ -23,7 +23,7 @@ enum SelfTest {
             ("basics", basics), ("trials", TrialTests.run), ("performance", PerformanceTests.run), ("pipeline", PipelineTests.run),
             ("features", FeatureTests.run), ("structure", { _ in try StructureTests.run() }), ("recipes", RecipeTests.run),
             ("exports", LargeExportTests.run), ("session", SessionTests.run), ("interface", InterfaceTests.run),
-            ("commands", CommandTests.run)]
+            ("commands", CommandTests.run), ("live", LiveTests.run)]
         let wanted = ProcessInfo.processInfo.environment["MELD_SUITES"]?.split(separator: ",").map(String.init) ?? suites.map(\.name)
         for name in wanted where !suites.contains(where: { $0.name == name }) { fputs("FAIL: there is no suite \(name)\n", stderr); exit(1) }
         do {

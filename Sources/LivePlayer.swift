@@ -1,0 +1,163 @@
+import Foundation
+
+/// Runs a performance: gets pictures ready ahead of time, listens, gives the cues at their moments and
+/// keeps a record that can be played again. The window and the video both use it.
+final class LivePlayer {
+    enum Input {
+        case none
+        /// `clock` says where the file is playing. Without it the file runs with the show.
+        case file(LiveSound.Track, clock: (() -> Double)?)
+        case microphone(LiveSound.Microphone)
+        /// What an earlier performance heard.
+        case record([LiveHearing])
+    }
+    private(set) var show: LiveShow!
+    private(set) var input = Input.none
+    private var follower: LiveSound.Follower
+    /// Everything heard so far, in sixtieths of a second from the start. Silent while nothing listens.
+    private(set) var heard: [LiveHearing] = []
+    private var waiting: [LiveCueAt]
+    private(set) var titles: [String] = []
+
+    private let material: LiveMaterial, waits: Bool
+    private let queue = DispatchQueue(label: "Meld.live", qos: .userInitiated)
+    private let lock = NSCondition()
+    private var pictures: [Int: LivePicture] = [:], asked = -1, place = 0, failures = 0
+    /// Why a picture was left out, or why there is none at all.
+    private(set) var problem: Error?
+    private(set) var hopeless = false
+
+    /// With `waits` the show stops for a picture that isn't ready, so that a video is always the same.
+    init(_ settings: LiveSettings, material: LiveMaterial, cues: [LiveCueAt] = [], input: Input = .none, waits: Bool) {
+        self.material = material; self.waits = waits; self.input = input
+        waiting = cues.sorted { $0.at < $1.at }
+        follower = LiveSound.Follower(slow: settings.slow)
+        show = LiveShow(settings) { [unowned self] in self.ready($0) }
+        ask(0)
+    }
+    private func ask(_ index: Int) {
+        guard index > asked else { return }
+        asked = index
+        queue.async { [weak self] in
+            while let self, !self.hopeless {
+                let result = Result { try autoreleasepool { try self.material.picture(self.place) } }
+                self.place += 1
+                self.lock.lock(); defer { self.lock.broadcast(); self.lock.unlock() }
+                switch result {
+                case .success(let picture): self.pictures[index] = picture; self.failures = 0; return
+                case .failure(let error): self.problem = error; self.failures += 1; self.hopeless = self.failures > 200
+                }
+            }
+        }
+    }
+    private func ready(_ index: Int) -> LivePicture? {
+        ask(index)
+        lock.lock()
+        while waits, pictures[index] == nil, !hopeless { lock.wait() }
+        let picture = pictures.removeValue(forKey: index)
+        lock.unlock()
+        if let picture { titles.append(picture.title); ask(index + 1) }
+        return picture
+    }
+
+    var listening: Bool { if case .none = input { return false }; return !muted }
+    private var muted = false
+    /// Changes what Live listens to. The picture follows within about two seconds.
+    func listen(to new: Input) {
+        if case .file(let track, _) = input { track.cancel() }
+        if case .microphone(let microphone) = input { microphone.stop() }
+        input = new; muted = false
+    }
+    func press(_ cue: LiveCue) {
+        if cue == .sound { muted.toggle() }
+        show.press(cue)
+    }
+    /// The performance starts without its sound, which comes with a cue.
+    func startMuted() { muted = true }
+
+    /// Moves the show on to a step.
+    func advance(to tick: Int) {
+        while show.tick < tick {
+            while let cue = waiting.first, Int((cue.at * Double(LiveShow.rate)).rounded()) <= show.tick { waiting.removeFirst(); press(cue.cue) }
+            if show.tick % (LiveShow.rate / LiveSound.rate) == 0 { listen() }
+            show.step()
+        }
+    }
+    private func listen() {
+        var hearing: LiveHearing?
+        if !muted {
+            switch input {
+            case .none: break
+            case .file(let track, let clock): hearing = track.hearing(clock.map { max(0, Int($0() * Double(LiveSound.rate))) } ?? heard.count)
+            case .microphone(let microphone): hearing = microphone.hearing()
+            case .record(let record): hearing = heard.count < record.count ? record[heard.count] : .silence
+            }
+        }
+        heard.append(hearing ?? .silence)
+        show.sound = follower.hear(hearing)
+    }
+}
+
+/// A performance in a file: what it was made from, its settings and everything that was done. With the
+/// same photographs it plays again as it was, in a window or as a video of any size.
+struct LivePerformance: Codable {
+    static let currentFormat = 1
+    struct Photograph: Codable { var path: String, bytes: Int64 }
+    struct Sound: Codable {
+        /// A sound file that ran from the start.
+        var file: String?
+        /// Otherwise what Live heard: 60 measurements a second, compressed. The sound itself isn't in it.
+        var heard: Data?
+        /// Whether Live listened from the start.
+        var fromStart = true
+    }
+    var format = currentFormat
+    var app = RecipeCard.currentApp
+    var made = Date()
+    var seconds: Double
+    var settings: LiveSettings
+    /// Width and height that the performance had.
+    var shape: [Int]
+    var folder: String?
+    var photographs: [Photograph]?
+    var recipes: [RecipeCard]?
+    var sound: Sound?
+    var cues: [LiveCueAt] = []
+
+    static func photographs(_ urls: [URL]) -> [Photograph] { urls.map { Photograph(path: $0.path, bytes: SourceOrigin.Stamp($0)?.bytes ?? 0) } }
+    func data() throws -> Data {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]; encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(self)
+    }
+    init(seconds: Double, settings: LiveSettings, shape: [Int]) { self.seconds = seconds; self.settings = settings; self.shape = shape }
+    init(contentsOf url: URL) throws {
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        struct Header: Decodable { let format: Int }
+        let data = try Data(contentsOf: url)
+        guard let header = try? decoder.decode(Header.self, from: data) else { throw LiveProblem.missing("\(url.lastPathComponent) isn’t a Meld performance.") }
+        guard header.format <= Self.currentFormat else { throw LiveProblem.missing("This performance was made by a newer Meld.") }
+        do { self = try decoder.decode(Self.self, from: data) } catch { throw LiveProblem.missing("\(url.lastPathComponent) isn’t a Meld performance.") }
+        guard LiveSettings.changes.contains(settings.change), (0...1).contains(settings.wild), (photographs?.isEmpty == false) != (recipes?.isEmpty == false),
+              recipes?.allSatisfy(\.usable) != false, cues.allSatisfy({ $0.at >= 0 && $0.at < 1_000_000 }), shape.count == 2, shape.allSatisfy((1...16_384).contains) else {
+            throw LiveProblem.missing("This performance has settings that Meld can’t use.")
+        }
+    }
+    /// The first photograph that isn't there any more or has another size, and why.
+    var missing: String? {
+        for photograph in photographs ?? [] {
+            guard let stamp = SourceOrigin.Stamp(URL(fileURLWithPath: photograph.path)) else { return "\(photograph.path) can’t be found." }
+            if stamp.bytes != photograph.bytes { return "\(photograph.path) has changed since this performance." }
+        }
+        return nil
+    }
+
+    static func pack(_ heard: [LiveHearing]) -> Data? {
+        let bytes = Data(heard.flatMap { [$0.bytes.0, $0.bytes.1, $0.bytes.2, $0.bytes.3] })
+        return try? (bytes as NSData).compressed(using: .zlib) as Data
+    }
+    static func unpack(_ data: Data) -> [LiveHearing]? {
+        guard let bytes = try? (data as NSData).decompressed(using: .zlib) as Data, bytes.count % 4 == 0 else { return nil }
+        let b = [UInt8](bytes)
+        return stride(from: 0, to: b.count, by: 4).map { LiveHearing((b[$0], b[$0 + 1], b[$0 + 2], b[$0 + 3])) }
+    }
+}

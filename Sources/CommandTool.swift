@@ -25,6 +25,8 @@ enum CommandTool {
     nonisolated(unsafe) private static var output: Int32 = 1
     /// Taken by whoever prints the answer, and never given back, so there is only one.
     nonisolated private static let answering = NSLock()
+    /// An unfinished file or folder of `meld live`, for ending early.
+    nonisolated(unsafe) static var discard: URL?
 
     /// The command, or nil for a normal launch and for the `--` modes that test Meld.
     static var requested: [String]? {
@@ -67,6 +69,7 @@ enum CommandTool {
             case "adjust": try adjust(Options(arguments, ["out", "size"] + sliders.map(\.name)))
             case "render": try render(Options(arguments, ["out", "size"]))
             case "info": try info(Options(arguments, []))
+            case "live": try LiveCommand.run(Options(arguments, LiveCommand.options))
             default: throw Failure.use("“\(command)” is not a command. The commands are \(CommandHelp.commands.joined(separator: ", ")).")
             }
         } catch {
@@ -80,6 +83,7 @@ enum CommandTool {
     /// For a second request to stop, while the first waits for a picture or a photograph.
     nonisolated private static func endAtOnce(_ command: String) {
         let folder = CommandOutput.claimed?.folder.path, made = CommandOutput.release()
+        if let discard { try? FileManager.default.removeItem(at: discard) }
         finish(made ? Refusal(command: command, status: .unfinished, error: "Stopped at once, so there is no contact sheet. set.json lists the finished pictures.", folder: folder)
                : Refusal(command: command, status: .failed, error: "Stopped before the first picture."), made ? .unfinished : .failed, any: made)
     }
@@ -139,6 +143,11 @@ enum CommandTool {
                 throw Failure.use("--\(name) is a percentage from \(Int(range.lowerBound)) to \(Int(range.upperBound)), not “\(value)”.")
             }
             return number / 100
+        }
+        func number(_ name: String, _ range: ClosedRange<Double>) throws -> Double? {
+            guard let value = values[name] else { return nil }
+            guard let number = Double(value), range.contains(number) else { throw Failure.use("--\(name) is a number from \(Int(range.lowerBound)) to \(Int(range.upperBound)), not “\(value)”.") }
+            return number
         }
         /// Every seed fits a JSON number, which many readers keep as a 64-bit float.
         func seed() throws -> UInt64 { try whole("seed", 0...9_007_199_254_740_991) ?? .random(in: 1...999_999_999) }
@@ -343,6 +352,8 @@ struct CommandRecipe {
         let written = try JSONSerialization.jsonObject(with: Data(contentsOf: file)), read = try JSONSerialization.jsonObject(with: card.data())
         unknown = Set(keys(written, "")).subtracting(keys(read, "")).map { String($0.dropFirst()) }.sorted()
     }
+    /// A recipe inside another file, such as a performance.
+    init(card: RecipeCard, file: URL) throws { self.card = card; self.file = file; unknown = [] }
     var unknownText: String { "Meld doesn’t have \(unknown.prefix(5).joined(separator: ", ")), so \(unknown.count == 1 ? "it was" : "they were") ignored. Check the spelling." }
     /// The number in the title, as in `07 · Flow`.
     var number: Int? { Int(card.title.prefix { $0.isNumber }).flatMap { (1...9999).contains($0) ? $0 : nil } }
