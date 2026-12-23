@@ -220,6 +220,7 @@ final class CommandOutput {
     /// One image to choose from by number, about square and at most 1560 pixels, because larger ones
     /// are often shrunk before an agent sees them.
     static func sheet(_ cells: [(number: Int, style: String, image: CGImage)]) -> Data? {
+        guard !cells.isEmpty else { return nil }
         let columns = Int(Double(cells.count).squareRoot().rounded(.up)), rows = (cells.count + columns - 1) / columns
         let label = 30, gap = 6, cell = min(480, 1560 / columns, 1560 / rows - label)
         guard let context = Renderer.canvas(w: columns * cell, h: rows * (cell + label)) else { return nil }
