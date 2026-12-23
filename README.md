@@ -31,9 +31,33 @@ Meld generates abstract art ideas for painting. Every group of six previews show
 
 The interface uses native macOS controls, Liquid Glass on macOS 26 or later, and a teal accent. Image processing runs locally; original source files are not modified.
 
+## Live
+
+**Play Live** (⌘L) turns your picks into one moving picture that fills the screen. Without picks it plays the whole folder. If a second display or a projector is connected, it opens there. Each picture lasts about half a minute and soaks into the next one, while flow, vortex, strips, cells, dots, mirrors and colours change at their own pace. It goes on until you end it.
+
+No controls are on the screen unless the pointer moves. The keys work all the time:
+
+| Key | |
+| --- | --- |
+| → or N | Next picture |
+| Space | Hold this picture, which keeps drifting, and go on |
+| ↑ and ↓ | Wilder and calmer |
+| P | Another palette from the photos on screen |
+| B | Fade to black and back |
+| S | Sound on and off |
+| F | Full screen on and off |
+| ⌘S | Save the performance |
+| Esc | End |
+
+Live can follow sound. Choose the microphone or a music file in its Sound menu. Low notes swell and twist the picture, the middle moves the flow, high notes brighten the colour, and loudness sets the pace. Sound is off when Live starts, and macOS asks before Meld first uses the microphone. Meld never stores the sound, only how loud it was.
+
+A saved performance is a small file with the seed, the settings, the keys you pressed and what Live heard. `./meld live "<file>"` plays it again, and with `--render` it becomes a video in any size, up to a ProRes master. It contains the file paths of your photos.
+
+Live can’t strobe. The light of the picture may rise only slowly, so there are always fewer than three flashes a second, whatever you play. If Reduce Motion is on in System Settings, Live moves at about a third of the speed and changes less often.
+
 ## Command line
 
-Agents can use Meld without opening it. `./meld make <folder> --out <new folder>` makes a set with a numbered contact sheet, and other commands vary, adjust and render its pictures. No window opens, and your session stays as it is. Every picture has a recipe card, which you can open in the app. Run `./meld help` for everything, or see [AGENTS.md](AGENTS.md).
+Agents can use Meld without opening it. `./meld make <folder> --out <new folder>` makes a set with a numbered contact sheet, and other commands vary, adjust and render its pictures. `./meld live <folder> --render film.mp4` makes a video. No window opens, and your session stays as it is. Every picture has a recipe card, which you can open in the app. Run `./meld help` for everything, or see [AGENTS.md](AGENTS.md).
 
 Planned work is in the [backlog](docs/BACKLOG.md).
 

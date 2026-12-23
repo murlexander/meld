@@ -2,6 +2,11 @@
 
 Meld turns a folder of photographs and textures into many abstract images, then helps narrow them to a few painting references. Meld is a personal tool for Alex; there are no plans to distribute it. The core loop is generate, cull, vary, refine and export. Each direction below should make that loop faster or its results more useful to a painter.
 
+## Live, on a branch, December 2026
+
+- Play Live turns picks or a folder into one moving picture for a screen or a wall, played with a few keys and with sound.
+- A performance can be saved, repeated and rendered as a video (`meld live`).
+
 ## 0.9, December 2026
 
 - The interface is simpler: one bar for messages, an inspector with the tabs Adjust, Canvas and Layer, the choice between all previews and picks in the toolbar, and menus with the same words as the buttons.
@@ -35,6 +40,8 @@ Meld turns a folder of photographs and textures into many abstract images, then 
 
 ## Decisions for Alex
 
+- **Is Meld a tool, or is its output a work?** Live is there to answer this. If the answer is a work, the next steps are a chosen order of pictures with their own lengths, and a title and end for a showing.
+- **Wave in stills.** The Wave setting hardly does anything: Core Image reads the wave map in another way than the code expects, and moves the picture by a few pixels at most. Live shows how it was meant to look. Fixing it for stills would change every existing Flow recipe, so it needs a new renderer version. Worth it?
 - **Louppe bridge.** Make Meld previews from Louppe's Yes items, and send Meld exports back into the Louppe archive. This is the "broader archive" direction in the README; it needs a shared file convention before code.
 - **Original photographs for 2400-pixel exports.** A 2400-pixel export uses the working copies, at a median of 0.27 photograph pixels per exported pixel. Reading 40-megapixel originals again would raise that to 0.87, about three times the detail. It would also take about a second per picture instead of 0.1, need the photographs to still be in place, and make exports sharper than the 100% view. Worth it?
 

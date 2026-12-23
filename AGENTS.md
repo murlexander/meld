@@ -33,6 +33,15 @@ MELD_APP=./Meld.app ./meld help
 - Recipes contain full file paths. Check them before sharing one.
 - The owner opens a result in the app with File > Open Recipe.
 
+## Make videos
+
+```sh
+./meld live <folder, recipes or performance.json> --render /tmp/film.mp4 --seconds 40 --size 1080p --seed 26
+# Look at /tmp/film.frames.png: twelve frames with their times.
+```
+
+Always give `--render`. Without it, `meld live` opens a window that fills the owner's screen, and `--sound microphone` can bring up a permission question. Do that only when the owner asks. To choose a seed, render several at `--size 640x360 --fps 24`, which takes a few seconds each, and compare their frames. The same seed gives the same film at any size with the same proportions.
+
 ## Change Meld
 
 ```sh
@@ -41,7 +50,7 @@ zsh build.sh   # builds and signs Meld.app in this folder
 ```
 
 - The output folder of the self-test must be under `/private/tmp` and new each time, because files from an earlier run make a check fail. The test needs the graphics system, so run it from a normal terminal, and never two full ones at once. `MELD_SUITES` runs parts of it, which can go side by side.
-- To look at the interface, use `--ui-snapshot`. It photographs a window that stays behind all others, and needs the Screen Recording permission. For timing, use `--benchmark` and `--ui-benchmark`. All are described in `docs/DEVELOPMENT.md`.
+- To look at the interface, use `--ui-snapshot`. It photographs a window that stays behind all others, and needs the Screen Recording permission. For timing, use `--benchmark`, `--ui-benchmark` and `--live-benchmark`. All are described in `docs/DEVELOPMENT.md`.
 - Don't install a build over the owner's app unless asked.
 - Tests give `SessionStore` a folder of their own. Only the normal launch uses `SessionStore.standard`.
 - Don't rename an accessibility identifier. Add new controls to the list in `docs/DEVELOPMENT.md`.
@@ -54,4 +63,5 @@ zsh build.sh   # builds and signs Meld.app in this folder
 - `docs/DEVELOPMENT.md`: how it works and why, including sessions, recipes, exports and tests
 - `docs/BACKLOG.md`: versions, open decisions and what is not planned
 - `docs/VERIFICATION.md`: what was checked for each version
+- `Sources/Live*.swift`: Live. `LiveShow.swift` decides what happens, `LiveShaders.swift` draws it, and nothing else in Meld depends on them.
 - `Sources/Command*.swift`: the command line. `Generation.swift` makes recipes, `Renderer.swift` draws them, and `Model.swift` is the app's state.

@@ -393,8 +393,8 @@ struct LiveBar: View {
     var body: some View {
         VStack(spacing: 10) {
             if let message = controls.message {
-                Text(message).font(.callout).lineLimit(3).multilineTextAlignment(.center).frame(maxWidth: 420).padding(.horizontal, 16).padding(.vertical, 8)
-                    .modifier(LiveGlass()).accessibilityIdentifier("live-message")
+                Text(message).font(.callout).multilineTextAlignment(.center).frame(width: 380).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16).padding(.vertical, 8)
+                    .modifier(LiveGlass(round: 20)).accessibilityIdentifier("live-message")
             }
             HStack(spacing: 4) {
                 button("Next", "forward.end.fill", "→", "live-next") { .cue(.next) }
@@ -448,9 +448,10 @@ struct LiveBar: View {
     }
 }
 private struct LiveGlass: ViewModifier {
+    var round = 100.0
     @ViewBuilder func body(content: Content) -> some View {
         // The picture behind can be anything, so the glass is darkened enough for white symbols.
-        if #available(macOS 26.0, *) { content.glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule()) }
-        else { content.background(.ultraThickMaterial, in: Capsule()) }
+        if #available(macOS 26.0, *) { content.glassEffect(.regular.tint(.black.opacity(0.35)), in: RoundedRectangle(cornerRadius: round, style: .continuous)) }
+        else { content.background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: round, style: .continuous)) }
     }
 }

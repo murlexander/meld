@@ -113,6 +113,24 @@ The contact sheet is not the one of the app's exports: its numbers are larger, a
 
 A set of 36 previews from sixteen camera JPEGs takes 2 to 3 seconds, with a peak memory footprint of 475 to 660 MB.
 
+## Live
+
+Live has a renderer of its own. Core Image needs 11 ms for a picture at 2560 × 1440 on an M2 Pro (median of all styles; Flow 23 ms), and a change from one picture to another would need two. `LiveRenderer.swift` draws every frame in a few Metal passes, whatever is on screen. The measurements are in [Verification](VERIFICATION.md). The shaders are a string in `LiveShaders.swift`, compiled when Live starts, because the command-line tools have no Metal compiler.
+
+**Same look.** `LiveLook` holds a recipe as plain numbers, with an amount for each structure, and the shader repeats the formulas of `Renderer` and `Structure`. The self-test compares sixteen recipes in both. One thing differs on purpose. `CIDisplacementDistortion` uses the slope of Meld's wave map and not its value, so Wave moves a still by a few pixels at most. Live gives the wave the reach it was written for, with an irregular course. Blocks also divide into four and close again.
+
+**One picture into the next** (`LiveShow.swift`). The show moves in steps of 1/120 second, so the frame rate makes no difference, and everything random comes from the seed. Composition, mirror, structure, colour and surface of a recipe change in overlapping parts of a passage, which takes about nine tenths of the time a picture lasts. A new photograph soaks in through the darks or the lights of the old picture, in broad patches. Structures arrive place by place and mirrors slide in from the edge. Everything also drifts on slow waves of different lengths.
+
+**Material** (`LiveMaterials.swift`). From a folder, each picture is an ordinary recipe of three photographs, and one of them is exchanged each time. Meld makes six recipes for each picture and keeps the one with the best score for range of values, large shapes and colour (`LiveEye`). Picks play as they are the first time and return as variations. At most six photographs from a folder, or eight from picks, are in memory.
+
+**Light.** The last pass measures the picture in sixteen parts. The whole may rise by 0.16 in relative luminance a second, and a part by about twice that. A flash needs a rise of 0.1, so there can be 1.6 a second at most. `LiveLight.flashes` counts them, and the self-test plays the worst it can: black and white by turns, all keys at once and a strobing sound.
+
+**Sound** (`LiveSound.swift`). Sixty times a second, Live measures the loudness and three bands (20 to 200, 200 to 2500 and 2500 to 10,000 Hz) as four bytes. The picture sees nothing else, so these bytes are enough to repeat a performance. A follower adapts to quiet and loud sources and smooths the levels. Tests use generated signals and files, and must never open the microphone, because macOS would ask the owner.
+
+**Window** (`LiveSession.swift`). When the graphics card needs more than 80% of a frame's time, Live draws fewer pixels and enlarges them, down to half the width. It returns after half a minute of quiet.
+
+**Video** (`LiveFilm.swift`). `--render` runs the same show frame by frame into H.264, HEVC or ProRes. It writes in a hidden `.meld-` folder beside the target and moves the finished files into place. After a kill, that folder may stay.
+
 ## Build
 
 Running Meld needs an Apple Silicon Mac with macOS 14 or later. Build with Apple command-line developer tools that include a macOS 26 or newer SDK. Older macOS versions use native fallbacks:
@@ -122,7 +140,7 @@ zsh build.sh
 open Meld.app
 ```
 
-The app uses SwiftUI, AppKit, and Core Image. It is signed locally with an ad hoc signature.
+The app uses SwiftUI, AppKit, Core Image and, for Live, Metal and AVFoundation. It is signed locally with an ad hoc signature.
 
 The app icon is an Icon Composer document, `Resources/Meld.icon`: three SwiftUI-drawn discs (`Resources/IconArt.swift`), each its own coloured Liquid Glass group, on the system light background, which macOS adapts to dark, clear, and tinted appearances. `zsh make-icon.sh` redraws the layers and compiles the committed `Resources/Assets.car` and the `Meld.icns` fallback for macOS 14–15, plus the dark `Resources/favicon.png`; it needs Xcode, while `build.sh` only copies the results.
 
@@ -140,13 +158,13 @@ To also check a real RAW image without modifying it:
 MELD_RAW_FIXTURE=/path/to/photo.NEF ./Meld.app/Contents/MacOS/Meld --self-test /private/tmp/meld-checks
 ```
 
-The suites can run side by side. `MELD_SUITES=session,exports` runs only those of `basics`, `trials`, `performance`, `structure`, `session`, `exports`, `pipeline`, `features`, `recipes`, `interface` and `commands`. Give each run a folder of its own. The session suite kills test copies on purpose, so macOS may show a problem report for Meld.
+The suites can run side by side. `MELD_SUITES=session,exports` runs only those of `basics`, `trials`, `performance`, `structure`, `session`, `exports`, `pipeline`, `features`, `recipes`, `interface`, `commands`, `live` and `live-command`. Give each run a folder of its own. The session suite kills test copies on purpose, so macOS may show a problem report for Meld.
 
 RAW validation during development used the [rawpy Nikon NEF fixture](https://github.com/letmaik/rawpy/blob/main/test/iss030e122639.NEF), downloaded into a temporary folder only. No sample photography is bundled with the app.
 
 ## Interface
 
-The toolbar follows Louppe's layout on both screens: navigation at the left, one status line in the centre, icons at the right, with the tinted Export last. Glass is only in the toolbar and the zoom capsule. The minimum window is 900 × 600 points of content, 652 high with the title bar, and it still fits with the sidebar and the inspector open. Opening a panel never widens the window. `Theme.swift` has the teal, with variants for dark and Increase Contrast; `meldFill` is the one to use under white text.
+The toolbar follows Louppe's layout on both screens: navigation at the left, one status line in the centre, icons at the right, with the tinted Export last. Glass is only in the toolbar, the zoom capsule and the controls of Live. The minimum window is 900 × 600 points of content, 652 high with the title bar, and it still fits with the sidebar and the inspector open. Opening a panel never widens the window. `Theme.swift` has the teal, with variants for dark and Increase Contrast; `meldFill` is the one to use under white text.
 
 **Messages** (`Messages.swift`). The status line shows progress, then a confirmation such as “Copied #7F3C27” for about four seconds, then the counts or the open preview's title. A bar appears only for something to act on: a finished export with Show in Finder, until it is dismissed or the next result replaces it; a session that isn't being saved, for as long as that is true; and a problem with the last session, until dismissed. A command that fails shows an alert whose title says what happened. The alert has Choose Folder… when another folder can help. Finished, stopped and failed work is announced once to VoiceOver.
 
@@ -156,7 +174,7 @@ The toolbar follows Louppe's layout on both screens: navigation at the left, one
 | --- | --- |
 | File | Choose Folder… ⌘O, Open Recipe… ⇧⌘O, Make 36 Previews ⌘R, Stop ⌘., Export Picks… or Export Picture… ⌘E, Start Fresh, Bring Back Previous Session |
 | Edit | Undo ⌘Z, Redo ⇧⌘Z, Copy Image ⇧⌘C |
-| View | All, Picks, Zoom In ⌘+, Zoom Out ⌘−, Zoom to Fit ⌘0, Colour ⌘1, Values ⌘2, Notan ⌘3, Show or Hide Inspector ⌥⌘I, Show or Hide Sidebar |
+| View | All, Picks, Zoom In ⌘+, Zoom Out ⌘−, Zoom to Fit ⌘0, Play Live ⌘L, Colour ⌘1, Values ⌘2, Notan ⌘3, Show or Hide Inspector ⌥⌘I, Show or Hide Sidebar |
 | Preview | Refine, Add to or Remove from Picks, Make 12 Variations ⌥⌘R, Vary Only ⌥⌘1 to ⌥⌘3, Previous ⌘[, Next ⌘], Show Original, Reset to Original |
 
 ## Accessibility and agents
@@ -166,7 +184,7 @@ Apart from two menu arrows (see below), every control has a role, a name, a valu
 | Where | Identifiers |
 | --- | --- |
 | Start screen | `folder`, `format`, `make`, `bring-back` |
-| Grid toolbar | `folder`, `filter`, `status`, `make`, `variations`, `export`, `stop` |
+| Grid toolbar | `folder`, `filter`, `status`, `make`, `variations`, `live`, `export`, `stop` |
 | Grid | `preview-N` and `pick-N` with the preview's number, `set-N` for a row's heading, `show-all` |
 | Refine toolbar | `previews`, `previous`, `next`, `status`, `undo`, `redo`, `original`, `inspector`, `pick`, `variations`, `export` |
 | Canvas | `canvas`, `canvas-label`, `zoom-fit`, `slider-zoom` |
@@ -175,6 +193,7 @@ Apart from two menu arrows (see below), every control has a role, a name, a valu
 | Canvas tab | `format`, `group-structure`, `group-distortion`, `group-colour`, `group-mirror`, `group-blur`, `structure`, `structure-lines`, `structure-ink`, `structure-paper`, `distort-flow`, `distort-vortex`, `distort-blocks`, `canvas-colour`, `recolour`, `levels`, `mirror`, `blur`, `remove-all-effects` |
 | Layer tab | `layer-name`, `blend`, `pattern`, `ink`, `paper`, `mask`, `group-placement`, `tiles`, `reset-placement` |
 | Sidebar | `add-images`, `add-stripes`, `add-dots`, `add-checker`, `add-rings`, `add-noise`, `layer-ID` and `layer-visible-ID` with the first eight characters of the layer's id |
+| Live | `live-picture`, `live-next`, `live-hold`, `live-calmer`, `live-level`, `live-wilder`, `live-palette`, `live-black`, `live-sound`, `live-save`, `live-end`, `live-message`. They are in the tree only while the pointer has moved in the last seconds, or while VoiceOver is on |
 | Messages | `message-bar`, `result`, `show-in-finder`, `dismiss-result`, `session-problem`, `session-note`, `dismiss-session-note` |
 
 - Pressing `preview-N` opens it. It also has the actions Refine, Add to Picks or Remove from Picks, and Make 12 Variations. Its value says picked, adjusted, or why its photos can't be read.
@@ -191,5 +210,9 @@ To time real model operations on a folder (read only): `./Meld.app/Contents/MacO
 To time interface updates without activating Meld: `./Meld.app/Contents/MacOS/Meld --ui-benchmark /path/to/folder` drives the real window offscreen and prints the main thread's time for a set of 36, a pick, an arrow key, 12 variations, opening a preview, a slider tick, the next preview, returning to the grid, and a launch with nothing, 36 and 204 previews saved. The model uses Observation, so a view re-renders only when a property it reads changes; grid cells compare what they show, and both toolbars are declared apart from the grid and canvas so their items update alone. Opening the next preview resets the zoom to Fit rather than recreating the canvas, which relaid out the whole window.
 
 To inspect the interface without activating Meld or moving focus: `./Meld.app/Contents/MacOS/Meld --ui-snapshot /private/tmp/meld-ui /path/to/folder` renders the real window with fixed seeds, so captures from different builds compare, and writes PNGs in light and dark: the start screen with and without a folder, generating, the grid at rest, picks only, variations, the minimum size, export progress and result, the export size menu, Adjust, Canvas, Layer with the sidebar, Original and Notan in Refine, a restored session, a second copy of Meld, a photograph on a drive that isn't connected, Start Fresh and a session that can't be read. It exports disposable previews into the output directory and cancels that export after capturing progress. macOS keeps the window on the desktop, behind every other window. `screencapture` photographs it there as it really looks, with Liquid Glass and an open alert, at the resolution of the display. The app that runs the command needs the Screen Recording permission, and the captures stop with an error without it. The window is never active, so the teal of its toolbar buttons, sliders and selection is grey. Only the size menu of the export panels is drawn instead. The menu of a toolbar button can't be captured.
+
+`--live-only` after the folder photographs only the Live window and its controls.
+
+To time Live: `./Meld.app/Contents/MacOS/Meld --live-benchmark /path/to/folder` draws a performance with sound at 1080p, 1440p, the size of a 14-inch MacBook display and 4K, as fast as possible and at 60 frames a second, and prints the time per frame. With `--soak 3600` it plays an hour at 1080p and ten frames a second, and prints the memory along the way.
 
 For UI checks without restoring or changing the saved folder, launch the executable with `--ui-test`. Add `--ui-test-source /path/to/test/folder` to choose a folder without scanning it at startup. A `--ui-test` copy doesn't activate itself. Launched with `open -g`, it opened no window on macOS 27.3 until a second `open -g` reopened it, and that window came in front of the active app's window. All `--self-test` studios likewise use `Studio(restoreSource: false)`.
