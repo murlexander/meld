@@ -5,14 +5,15 @@ enum CommandHelp {
 
     /// The help on one command or on recipes, or all of it. Nil for an unknown topic.
     static func text(_ topic: String?) -> String? {
-        guard let topic, topic != "help" else { return [intro, make, vary, adjust, render, info, answer, recipe].joined(separator: "\n\n") }
-        guard let part = ["make": make, "vary": vary, "adjust": adjust, "render": render, "info": info, "recipe": recipe][topic] else { return nil }
+        guard let topic, topic != "help" else { return [intro, make, vary, adjust, render, info, live, answer, recipe].joined(separator: "\n\n") }
+        guard let part = ["make": make, "vary": vary, "adjust": adjust, "render": render, "info": info, "live": live, "recipe": recipe][topic] else { return nil }
         return topic == "recipe" ? part : part + "\n\nRun `meld help` for the answer, the exit codes and the recipe settings."
     }
 
     static let intro = """
-        Meld makes abstract pictures from a folder of photographs. These commands open no window
-        and never touch the owner's session. Photographs are only read.
+        Meld makes abstract pictures from a folder of photographs. These commands never touch the
+        owner's session, and photographs are only read. Only `meld live` without --render opens
+        a window, and it fills the screen: use it only when the owner asks for it.
 
         The usual way
           meld make ~/Photos/Canada --out /tmp/set          36 small pictures
@@ -81,6 +82,33 @@ enum CommandHelp {
                        changed when the recipe was written). A recipe can only be rendered when
                        all its photographs are found.
           madeBy       for a folder made by a command: what is in its set.json
+        """
+    static let live = """
+        meld live <folder, recipe.json... or performance.json> --render <new .mp4 or .mov>
+            [--seconds 1-14400] [--size 1080p|1440p|4k|WIDTHxHEIGHT] [--fps 24|25|30|50|60]
+            [--seed N] [--change 5-600] [--wild 0-100] [--motion full|slow]
+            [--sound <sound file>|none] [--cues "12:next 30:palette"]
+          Makes a video of pictures that keep turning into each other, without a window.
+          Defaults: 60 seconds, 1080p, 60 frames a second, no sound. It takes a folder of
+          photographs, or recipes, which play in the order given and then return changed.
+          --size      numbers must be even, from 128 to 8192.
+          --change    how many seconds a picture lasts, about 30 if not given.
+          --wild      how fast and how far everything moves, 40 if not given.
+          --motion    slow is calmer and changes less often.
+          --sound     the picture follows this file, and the video gets it as its sound.
+          --cues      what a player would press, with the second it happens: next, hold (and go
+                      on), calmer, wilder, palette, black (and back), sound (off and on).
+          .mp4 is H.264, or HEVC above 4096 pixels. .mov is a ProRes 422 HQ master. Beside the
+          video come NAME.performance.json, which `meld live` takes to make the same again in
+          any size, and NAME.frames.png with twelve frames: look at that first. The answer has
+          drawing, the milliseconds per frame on the graphics card, and flashesPerSecond, which
+          stays below 3 whatever is played.
+        meld live <the same> [--seed N] [--change 5-600] [--wild 0-100] [--motion full|slow]
+            [--sound <sound file>|microphone|none] [--cues "..."]
+          Plays on the screen until it is closed. Keys: right arrow or N for the next picture,
+          space to hold, up and down for wilder and calmer, P palette, B black, S sound, F full
+          screen, Command-S to save the performance, Esc to end. macOS asks before the
+          microphone is used for the first time. Follows the Reduce Motion setting of the Mac.
         """
     static let answer = """
         The answer

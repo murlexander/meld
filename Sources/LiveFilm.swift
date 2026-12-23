@@ -72,7 +72,7 @@ final class LiveFilm {
     }
 
     /// Writes `file`, which must not exist. The sound is the file that Live listened to, if there is one.
-    static func write(_ player: LivePlayer, renderer: LiveRenderer, shape: Shape, fps: Int, seconds: Double, sound: URL?, to file: URL, stop: @escaping () -> Bool, progress: @escaping (Double) -> Void) throws -> Outcome {
+    static func write(_ player: LivePlayer, renderer: LiveRenderer, shape: Shape, fps: Int, seconds: Double, sound: URL?, soundStart: Double = 0, to file: URL, stop: @escaping () -> Bool, progress: @escaping (Double) -> Void) throws -> Outcome {
         let master = file.pathExtension.lowercased() == "mov"
         let writer = try AVAssetWriter(outputURL: file, fileType: master ? .mov : .mp4)
         let pixels = shape.width * shape.height, large = max(shape.width, shape.height) > 4096
@@ -91,7 +91,7 @@ final class LiveFilm {
             kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()])
         guard writer.canAdd(video) else { throw Problem.failed("This Mac can’t encode \(shape.width) × \(shape.height) pixels.") }
         writer.add(video)
-        let tape = try sound.map { try Tape($0, seconds: seconds, fade: LiveShow.ending, master: master) }
+        let tape = try sound.map { try Tape($0, start: soundStart, seconds: seconds, fade: LiveShow.ending, master: master) }
         if let tape { guard writer.canAdd(tape.input) else { throw Problem.failed("The sound can’t be added.") }; writer.add(tape.input) }
         guard writer.startWriting() else { throw Problem.failed(writer.error?.localizedDescription ?? "") }
         writer.startSession(atSourceTime: .zero)
@@ -104,8 +104,10 @@ final class LiveFilm {
                 CVBufferSetAttachment(buffer!, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
                 let moment = Double(i) / Double(fps)
                 try tape?.play(until: moment + 0.7)
+                let since = Date()
                 while !video.isReadyForMoreMediaData {
                     if writer.status == .failed { throw Problem.failed(writer.error?.localizedDescription ?? "") }
+                    if Date().timeIntervalSince(since) > 60 { throw Problem.failed("The encoder stopped answering.") }
                     try tape?.play(until: moment + 2); usleep(1000)
                 }
                 guard adaptor.append(buffer!, withPresentationTime: CMTime(value: Int64(i), timescale: Int32(fps))) else { throw Problem.failed(writer.error?.localizedDescription ?? "") }
@@ -114,7 +116,7 @@ final class LiveFilm {
         } catch { writer.cancelWriting(); throw error }
         let end = Double(outcome.frames) / Double(fps)
         video.markAsFinished()
-        if let tape { try tape.play(until: end, waits: true); tape.input.markAsFinished() }
+        if let tape { try tape.play(until: end, waits: true); tape.finish() }
         writer.endSession(atSourceTime: CMTime(value: Int64(outcome.frames), timescale: Int32(fps)))
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
@@ -126,10 +128,10 @@ final class LiveFilm {
     /// The sound of a video: a file that starts again when it ends and goes quiet with the picture.
     private final class Tape {
         let input: AVAssetWriterInput
-        private let audio: AVAudioFile, seconds: Double, fade: Double
-        private var written: Int64 = 0
-        init(_ url: URL, seconds: Double, fade: Double, master: Bool) throws {
-            audio = try AVAudioFile(forReading: url); self.seconds = seconds; self.fade = fade
+        private let audio: AVAudioFile, start: Double, seconds: Double, fade: Double
+        private var written: Int64 = 0, finished = false
+        init(_ url: URL, start: Double, seconds: Double, fade: Double, master: Bool) throws {
+            audio = try AVAudioFile(forReading: url); self.start = start; self.seconds = seconds; self.fade = fade
             let format = audio.processingFormat, channels = min(2, Int(format.channelCount))
             var settings: [String: Any] = [AVFormatIDKey: master ? kAudioFormatLinearPCM : kAudioFormatMPEG4AAC, AVSampleRateKey: min(48_000, format.sampleRate), AVNumberOfChannelsKey: channels]
             if master { settings.merge([AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]) { $1 } }
@@ -137,14 +139,23 @@ final class LiveFilm {
             input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
             input.expectsMediaDataInRealTime = false
         }
+        /// The writer holds the picture back for as long as it expects more sound.
+        func finish() { if !finished { finished = true; input.markAsFinished() } }
         func play(until moment: Double, waits: Bool = false) throws {
+            guard !finished else { return }
             let rate = audio.processingFormat.sampleRate, end = Int64(min(moment, seconds) * rate)
             while written < end {
                 if !input.isReadyForMoreMediaData { if waits { usleep(1000); continue }; return }
-                let wanted = AVAudioFrameCount(min(8192, end - written))
+                // Before it begins there is silence.
+                let quiet = Int64(start * rate) - written, wanted = AVAudioFrameCount(min(8192, end - written, quiet > 0 ? quiet : .max))
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: wanted) else { return }
-                if audio.framePosition >= audio.length { audio.framePosition = 0 }
-                try audio.read(into: buffer, frameCount: wanted)
+                if quiet > 0 {
+                    buffer.frameLength = wanted
+                    for c in 0..<Int(buffer.format.channelCount) { buffer.floatChannelData?[c].update(repeating: 0, count: Int(wanted)) }
+                } else {
+                    if audio.framePosition >= audio.length { audio.framePosition = 0 }
+                    try audio.read(into: buffer, frameCount: wanted)
+                }
                 guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { audio.framePosition = 0; continue }
                 for c in 0..<Int(buffer.format.channelCount) { for i in 0..<Int(buffer.frameLength) {
                     samples[c][i] *= Float(min(1, max(0, (seconds - Double(written + Int64(i)) / rate) / fade)))
@@ -152,6 +163,7 @@ final class LiveFilm {
                 guard let sample = Self.sample(buffer, at: written), input.append(sample) else { throw Problem.failed("The sound can’t be encoded.") }
                 written += Int64(buffer.frameLength)
             }
+            if moment >= seconds { finish() }
         }
         private static func sample(_ buffer: AVAudioPCMBuffer, at start: Int64) -> CMSampleBuffer? {
             let rate = CMTimeScale(buffer.format.sampleRate)

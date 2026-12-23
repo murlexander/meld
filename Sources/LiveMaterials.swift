@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Keeps the photographs that are on screen or come next, and lets the others go, so an hour takes no
@@ -25,6 +26,38 @@ enum LiveProblem: LocalizedError {
     }
 }
 
+/// A quick look at a small still, to tell a flat or muddled picture from one with a composition.
+enum LiveEye {
+    /// Higher is better: a wide range of values, large shapes that differ from each other, some colour,
+    /// and no fine noise from edge to edge.
+    static func score(_ image: CGImage) -> Double {
+        let side = 48, row = side * 4
+        var bytes = [UInt8](repeating: 0, count: row * side)
+        guard let context = CGContext(data: &bytes, width: side, height: side, bitsPerComponent: 8, bytesPerRow: row, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return 0 }
+        context.interpolationQuality = .medium; context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var values = [Double](), colour = 0.0
+        for i in 0..<side * side {
+            let r = Double(bytes[i * 4]) / 255, g = Double(bytes[i * 4 + 1]) / 255, b = Double(bytes[i * 4 + 2]) / 255
+            values.append(0.299 * r + 0.587 * g + 0.114 * b); colour += max(r, g, b) - min(r, g, b)
+        }
+        colour /= Double(values.count)
+        let sorted = values.sorted(), range = sorted[values.count * 95 / 100] - sorted[values.count * 5 / 100], middle = sorted[values.count / 2]
+        /// How much squares of `size` differ from each other.
+        func spread(_ size: Int) -> Double {
+            var means = [Double]()
+            for y in stride(from: 0, to: side, by: size) { for x in stride(from: 0, to: side, by: size) {
+                var sum = 0.0
+                for j in y..<y + size { for i in x..<x + size { sum += values[j * side + i] } }
+                means.append(sum / Double(size * size))
+            } }
+            let mean = means.reduce(0, +) / Double(means.count)
+            return (means.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(means.count)).squareRoot()
+        }
+        let shapes = spread(8), all = spread(1)
+        return min(range, 0.7) + 2.2 * min(shapes, 0.2) + 0.9 * (shapes / max(all, 0.02)) + 1.8 * min(colour, 0.35) - 0.8 * max(0, 0.22 - middle) - 0.8 * max(0, middle - 0.8)
+    }
+}
+
 /// Endless pictures from a folder. Each one is an ordinary Meld recipe. It uses one photograph more
 /// than the last one did and leaves one out, so a photograph comes, stays for three pictures and goes.
 final class LiveFolder: LiveMaterial {
@@ -32,7 +65,8 @@ final class LiveFolder: LiveMaterial {
     /// Photographs that couldn't be opened, in the order they were tried.
     private(set) var unreadable: [URL] = []
     private let seed: UInt64, ratio: Double, name: String, renderer: LiveRenderer
-    private let loader = MaterialLoader()
+    private let loader = MaterialLoader(), stills = Renderer()
+    private static let tries = 6
     private let shelf = LiveShelf<URL, (material: PreparedMaterial, photograph: LivePhotograph)>(6)
     /// The usable photographs in playing order, as far as they are known.
     private var order: [URL] = [], coming: [URL] = [], lap: UInt64 = 0
@@ -70,7 +104,10 @@ final class LiveFolder: LiveMaterial {
         let round = UInt64(index / 48), place = index % 48
         let style = TrialGenerator.styles(count: 48, seed: seed &+ round)[place], plan = TrialGenerator.plans(count: 48, seed: seed &+ round)[place]
         let aspect = ratio > 1.15 ? "Landscape" : ratio < 0.87 ? "Portrait" : "Square"
-        var art = TrialGenerator.compose(used.map(\.material), style: style, aspect: aspect, seed: seed &* 31 &+ UInt64(index) &* 0x2545_f491_4f6c_dd1d, plan: plan)
+        // The best of a few: a folder has nobody to pass over the flat ones.
+        let tries = (0..<Self.tries).map { TrialGenerator.compose(used.map(\.material), style: style, aspect: aspect, seed: seed &* 31 &+ UInt64(index * Self.tries + $0) &* 0x2545_f491_4f6c_dd1d, plan: plan) }
+        let scores = tries.map { art in autoreleasepool { stills.render(art, longEdge: 160).map(LiveEye.score) ?? 0 } }
+        var art = tries[scores.indices.max { scores[$0] < scores[$1] }!]
         var photographs: [UUID: LivePhotograph] = [:]
         for i in art.layers.indices {
             Coverage.fill(&art.layers[i], canvas: ratio)

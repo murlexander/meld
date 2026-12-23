@@ -295,7 +295,7 @@ enum CommandTests {
         // The help names everything there is.
         let help = try meld("help"), text = CommandHelp.text(nil)!
         func keys(_ value: some Encodable) throws -> [String] { Array((try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as! [String: Any]).keys) }
-        let options = ["--out", "--count", "--format", "--seed", "--size", "--only"] + CommandTool.sliders.map { "--\($0.name) \(Int($0.range.lowerBound))-\(Int($0.range.upperBound))" }
+        let options = LiveCommand.options.map { "--\($0)" } + LiveCue.allCases.map(\.rawValue) + ["--out", "--count", "--format", "--seed", "--size", "--only"] + CommandTool.sliders.map { "--\($0.name) \(Int($0.range.lowerBound))-\(Int($0.range.upperBound))" }
         let names = try keys(Warp()) + keys(Effects()) + keys(Structure()) + keys(Layer(name: "", material: .image)) + Material.allCases.map(\.rawValue) + Blend.allCases.map(\.rawValue)
             + MaskKind.allCases.map(\.rawValue) + Symmetry.allCases.map(\.rawValue) + ColourTreatment.allCases.map(\.rawValue) + BlurKind.allCases.map(\.rawValue) + StructureKind.allCases.map(\.rawValue)
         let words = Set(text.split { !$0.isLetter }.map(String.init)), missing = names.filter { !words.contains($0) }

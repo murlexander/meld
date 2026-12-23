@@ -28,7 +28,7 @@ enum LiveShaders {
         float4 slitTurn;     // cos, sin, amount, phase
         float4 mosaic;       // width, length, amount, orbit
         float4 mosaicTurn;   // cos, sin
-        float4 block;        // size, amount, softness of the colour a block takes
+        float4 block;        // size, amount, softness of the colour a block takes, phase
         float4 screen;       // cell, amount, lines, gain
         float4 screenTurn;   // cos, sin
         float4 ink, paper;
@@ -148,7 +148,7 @@ enum LiveShaders {
             if (s.seep.x < 1) {
                 // A new sheet soaks into the picture through its darks or its lights, in broad patches.
                 float here = value(below); here = s.seep.z > 0.5 ? here : 1 - here;
-                float f = clamp(0.42 * here + 0.58 * field(p, s.seep.w), 0.0, 1.0), soft = s.seep.y;
+                float f = clamp((0.42 * here + 0.58 * field(p, s.seep.w) - 0.5) * 1.55 + 0.5, 0.0, 1.0), soft = s.seep.y; // Spread out, so that some of it changes at every moment.
                 float m = smoothstep(f - soft, f + soft, s.seep.x * (1 + 2 * soft) - soft);
                 // Pigment gathers a little along the wet edge.
                 over = mix(below, over, m) * (1 - 0.32 * m * (1 - m));
@@ -170,8 +170,19 @@ enum LiveShaders {
         if (k.fold.y > 0) { float a = size.y * (1 - k.fold.y); if (p.y > a) { p.y = 2 * a - p.y; } }
         if (k.fold.y < 0) { float a = size.y * -k.fold.y; if (p.y < a) { p.y = 2 * a - p.y; } }
         if (k.block.y > 0) {
-            float2 middle = (floor((p - centre) / k.block.x) + 0.5) * k.block.x + centre;
-            float a = spread(k.block.y, field(middle, k.canvas.w + 3));
+            float side = k.block.x;
+            float2 cell = floor((p - centre) / side), middle = (cell + 0.5) * side + centre, first = middle;
+            if (k.block.z > 0) {
+                // Each block divides into four and closes again in a rhythm of its own, twice over.
+                float open = 1;
+                for (int i = 0; i < 2; i++) {
+                    float own = scatter(int2(cell) + int2(17 * i, 91)), pace = scatter(int2(cell) + int2(53, 29 * i));
+                    open *= smoothstep(0.38, 0.72, 0.5 + 0.5 * sin(k.block.w * (0.6 + 0.8 * pace) + 6.2831853 * own));
+                    side *= 0.5; cell = floor((p - centre) / side);
+                    middle = mix(middle, (cell + 0.5) * side + centre, open);
+                }
+            }
+            float a = spread(k.block.y, field(first, k.canvas.w + 3));
             p = mix(p, middle, a); soft = max(soft, k.block.x * k.block.z * a);
         }
         if (k.mosaic.z > 0) {
@@ -202,9 +213,16 @@ enum LiveShaders {
         if (r < 0.55) { d *= 1 - k.centre.w * smoothstep(0.0, 1.0, 1 - r / 0.55); r = length(d); }
         if (r < 0.7) { float a = -k.centre.z * smoothstep(0.0, 1.0, 1 - r / 0.7), c = cos(a), s = sin(a); d = float2(d.x * c - d.y * s, d.x * s + d.y * c); }
         p = centre + d;
-        float u = p.x / size.x, v = 1 - p.y / size.y;
-        p += k.wave.x * (float2(linear(0.5 + 0.48 * sin(v * k.wave.y * 6.2831853 + u * 2 + k.wave.z)),
-                                linear(0.5 + 0.48 * cos(u * k.wave.y * 6.2831853 + v * 3 + k.wave.w))) - 0.5);
+        if (k.wave.x != 0) {
+            // Meanders: a wave whose course is bent twice and whose reach differs from place to place,
+            // because an even one looks like a ripple filter.
+            float2 q = p * k.wave.y * 4.4;
+            float one = k.wave.z, two = k.wave.w;
+            q += 1.25 * float2(sin(q.y * 0.43 + one), cos(q.x * 0.37 - two + 2.1));
+            q += 0.70 * float2(sin(q.y * 0.91 - two + 1.7), cos(q.x * 0.83 + one + 0.6));
+            float reach = 0.62 + 0.38 * sin(q.x * 0.31 + q.y * 0.23 + 0.5 * one);
+            p += 0.52 * k.wave.x * reach * float2(sin(q.y + one), cos(q.x + two));
+        }
         return float3(p.x / size.x, 1 - p.y / size.y, soft > 0 ? max(0.0, log2(soft * long_)) : 0.0);
     }
     fragment float4 geometry(Corner in [[stage_in]], constant Look &k [[buffer(0)]], texture2d<float> flat [[texture(0)]]) {

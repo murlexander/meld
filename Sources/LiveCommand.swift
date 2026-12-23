@@ -9,7 +9,15 @@ enum LiveCommand {
     static let longest = 4 * 3600.0
 
     struct Report: Encodable {
-        struct Drawing: Encodable { let frames: Int, median: Double, percentile99: Double }
+        struct Drawing: Encodable {
+            let frames: Int, median: Double, percentile99: Double
+            init?(_ times: [Double]) {
+                guard !times.isEmpty else { return nil }
+                let sorted = times.sorted()
+                func rounded(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+                frames = sorted.count; median = rounded(sorted[sorted.count / 2]); percentile99 = rounded(sorted[min(sorted.count - 1, sorted.count * 99 / 100)])
+            }
+        }
         let command = "live"
         var status = CommandTool.Status.done, file: String?, performance: String?, contactSheet: String?
         var seconds = 0.0, width: Int?, height: Int?, fps: Int?
@@ -40,7 +48,7 @@ enum LiveCommand {
         typealias Failure = CommandTool.Failure
         guard !options.paths.isEmpty else { throw Failure.use("live needs a folder of photographs, recipes or a performance.") }
         let files = try options.paths.map(CommandTool.Options.existing)
-        var source = Source(), settings = LiveSettings(), cues: [LiveCueAt] = [], sound: URL?, heard: [LiveHearing]?, seconds = 60.0, shape = LiveFilm.Shape(width: 1920, height: 1080), notes: [String] = [], muted = false
+        var source = Source(), settings = LiveSettings(), cues: [LiveCueAt] = [], sound: URL?, heard: [LiveHearing]?, soundStart = 0.0, seconds = 60.0, shape = LiveFilm.Shape(width: 1920, height: 1080), notes: [String] = [], muted = false
         let earlier = files.count == 1 && files[0].lastPathComponent.hasSuffix(".performance.json")
         if earlier {
             let performance: LivePerformance
@@ -55,7 +63,7 @@ enum LiveCommand {
                 guard FileManager.default.fileExists(atPath: file) else { throw Failure(message: "This performance needs its sound again: \(file) can’t be found.") }
                 sound = URL(fileURLWithPath: file)
             }
-            heard = performance.sound?.heard.flatMap(LivePerformance.unpack)
+            heard = performance.sound?.heard.flatMap(LivePerformance.unpack); soundStart = performance.sound?.at ?? 0
             muted = performance.sound?.fromStart == false
             if performance.app.renderer != RecipeCard.currentRenderer || performance.app.macOS != RecipeCard.currentApp.macOS { notes.append("Made with another version of Meld or macOS, so it may look slightly different.") }
         } else if files.count == 1, let folder = CommandTool.folder(files[0]) {
@@ -90,7 +98,7 @@ enum LiveCommand {
         let fps = Int(try options.choice("fps", rates.map(String.init), "60"))!
         let microphone = options["sound"] == "microphone"
         if let text = options["sound"] {
-            sound = nil; heard = nil; muted = false
+            sound = nil; heard = nil; muted = false; soundStart = 0
             if microphone { if render != nil { throw Failure.use("A video can’t listen to the microphone. Give --sound a sound file, or render the performance file of what you played.") } }
             else if text != "none" { sound = try CommandTool.Options.existing(text) }
         }
@@ -101,13 +109,38 @@ enum LiveCommand {
 
         guard let file = render else {
             for name in ["seconds", "fps"] where options[name] != nil { throw Failure.use("--\(name) belongs to --render. In the window Live plays until you end it.") }
-            LiveSession.play(LiveSession.Program(settings: settings, cues: cues, folder: source.folder, photographs: source.photographs, recipes: source.recipes.map(\.card)),
-                             material: { source.material(settings, ratio: $0, renderer: renderer) }, renderer: renderer, sound: track, heard: heard, muted: muted, microphone: microphone)
+            perform(LiveSession.Program(settings: settings, cues: cues, folder: source.folder, photographs: source.photographs, recipes: { source.recipes.map(\.card) }),
+                    material: { source.material(settings, ratio: $0, renderer: renderer) }, renderer: renderer, sound: track, soundStart: soundStart, heard: heard, muted: muted, microphone: microphone)
         }
-        try film(file, source, settings, cues, renderer, track, heard, muted, shape, fps, seconds, notes)
+        try film(file, source, settings, cues, renderer, track, soundStart, heard, muted, shape, fps, seconds, notes)
     }
 
-    private static func film(_ file: URL, _ source: Source, _ settings: LiveSettings, _ cues: [LiveCueAt], _ renderer: LiveRenderer, _ track: LiveSound.Track?, _ heard: [LiveHearing]?, _ muted: Bool,
+    /// Plays in a window until it is closed, or until Ctrl-C.
+    private static func perform(_ program: LiveSession.Program, material: (Double) -> LiveMaterial, renderer: LiveRenderer, sound: LiveSound.Track?, soundStart: Double, heard: [LiveHearing]?, muted: Bool, microphone: Bool) -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let menu = NSMenu(), item = NSMenuItem(), own = NSMenu(title: "Meld")
+        own.addItem(withTitle: "Quit Meld", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.submenu = own; menu.addItem(item); app.mainMenu = menu
+        let display = NSScreen.screens.first { $0 != NSScreen.main } ?? NSScreen.main, ratio = display.map { $0.frame.width / $0.frame.height } ?? 16 / 9
+        let session = LiveSession(program, material: material, renderer: renderer, ratio: ratio, sound: sound, soundStart: soundStart, heard: heard, muted: muted)
+        session.whenEnded = { session in
+            var report = Report(seed: program.settings.seed, change: program.settings.change, wild: Int((program.settings.wild * 100).rounded()), motion: program.settings.slow ? "slow" : "full", sound: sound?.file.path)
+            report.seconds = (session.seconds * 10).rounded() / 10; report.pictures = session.titles; report.drawing = Report.Drawing(session.screen.drawing)
+            CommandTool.finish(report, .done, any: true)
+        }
+        let watch = Timer(timeInterval: 0.2, repeats: true) { _ in MainActor.assumeIsolated { if CommandTool.stop.cancelled { session.end() } } }
+        RunLoop.main.add(watch, forMode: .common)
+        CommandTool.say("Seed \(program.settings.seed). → next, Space hold, ↑ ↓ wilder and calmer, P palette, B black, S sound, F full screen, Esc end.")
+        DispatchQueue.main.async {
+            session.open(); app.activate(ignoringOtherApps: true)
+            if microphone { session.listen(to: .microphone) }
+        }
+        app.run()
+        exit(0)
+    }
+
+    private static func film(_ file: URL, _ source: Source, _ settings: LiveSettings, _ cues: [LiveCueAt], _ renderer: LiveRenderer, _ track: LiveSound.Track?, _ soundStart: Double, _ heard: [LiveHearing]?, _ muted: Bool,
                              _ shape: LiveFilm.Shape, _ fps: Int, _ seconds: Double, _ notes: [String]) throws -> Never {
         typealias Failure = CommandTool.Failure
         let files = FileManager.default, name = file.deletingPathExtension().lastPathComponent, folder = file.deletingLastPathComponent()
@@ -121,7 +154,7 @@ enum LiveCommand {
         CommandTool.discard = staging
         defer { try? files.removeItem(at: staging) }
 
-        let player = LivePlayer(settings, material: source.material(settings, ratio: shape.ratio, renderer: renderer), cues: cues, input: track.map { .file($0, clock: nil) } ?? heard.map { .record($0) } ?? .none, waits: true)
+        let player = LivePlayer(settings, material: source.material(settings, ratio: shape.ratio, renderer: renderer), cues: cues, input: heard.map { .record($0) } ?? track.map { .file($0, clock: nil) } ?? .none, waits: true)
         if muted { player.startMuted() }
         player.show.end = seconds
         CommandTool.say("Rendering \(Int(seconds)) seconds at \(shape.width) × \(shape.height), \(fps) frames a second, seed \(settings.seed).")
@@ -129,14 +162,14 @@ enum LiveCommand {
         var said = Date()
         let outcome: LiveFilm.Outcome
         do {
-            outcome = try LiveFilm.write(player, renderer: renderer, shape: shape, fps: fps, seconds: seconds, sound: track?.file, to: draft, stop: { CommandTool.stop.cancelled }) { done in
+            outcome = try LiveFilm.write(player, renderer: renderer, shape: shape, fps: fps, seconds: seconds, sound: track?.file, soundStart: soundStart, to: draft, stop: { CommandTool.stop.cancelled }) { done in
                 guard Date().timeIntervalSince(said) > 5 else { return }
                 said = Date(); CommandTool.say("\(percent(done))")
             }
         } catch { try? files.removeItem(at: staging); throw Failure(message: error.localizedDescription) }
         guard outcome.frames > 0 else { try? files.removeItem(at: staging); throw Failure(message: "Stopped before the first frame.") }
 
-        let played = Double(outcome.frames) / Double(fps), sorted = outcome.drawing.sorted()
+        let played = Double(outcome.frames) / Double(fps)
         var report = Report(seed: settings.seed, change: settings.change, wild: Int((settings.wild * 100).rounded()), motion: settings.slow ? "slow" : "full", sound: track?.file.path)
         report.notes = notes
         func publish(_ url: URL, _ target: URL) throws {
@@ -145,7 +178,7 @@ enum LiveCommand {
         var record = LivePerformance(seconds: played, settings: settings, shape: [shape.width, shape.height])
         record.cues = player.show.log
         if source.recipes.isEmpty { record.folder = source.folder; record.photographs = LivePerformance.photographs(source.photographs) } else { record.recipes = source.recipes.map(\.card) }
-        if let track { record.sound = .init(file: track.file.path, fromStart: !muted) } else if let heard { record.sound = .init(heard: LivePerformance.pack(heard), fromStart: !muted) }
+        if track != nil || heard != nil { record.sound = .init(file: track?.file.path, at: soundStart > 0 ? soundStart : nil, heard: heard.flatMap(LivePerformance.pack), fromStart: !muted) }
         do {
             let list = staging.appendingPathComponent("performance"); try record.data().write(to: list)
             try publish(draft, file); try publish(list, performance)
@@ -154,7 +187,7 @@ enum LiveCommand {
         try? files.removeItem(at: staging)
         report.file = file.path; report.performance = performance.path; report.seconds = played
         report.width = shape.width; report.height = shape.height; report.fps = fps; report.pictures = player.titles
-        report.drawing = .init(frames: outcome.frames, median: (sorted[sorted.count / 2] * 100).rounded() / 100, percentile99: (sorted[min(sorted.count - 1, sorted.count * 99 / 100)] * 100).rounded() / 100)
+        report.drawing = .init(outcome.drawing)
         report.flashesPerSecond = LiveLight.flashes(outcome.light.map { $0[16] }, fps: Double(fps))
         if let problem = player.problem { report.problems.append(.init(file: source.folder ?? "", why: problem.localizedDescription)) }
         report.status = outcome.stopped ? .unfinished : report.problems.isEmpty ? .done : .partial

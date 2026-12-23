@@ -14,7 +14,7 @@ final class LivePlayer {
     private(set) var show: LiveShow!
     private(set) var input = Input.none
     private var follower: LiveSound.Follower
-    /// Everything heard so far, in sixtieths of a second from the start. Silent while nothing listens.
+    /// Everything heard so far, in sixtieths of a second from the start.
     private(set) var heard: [LiveHearing] = []
     private var waiting: [LiveCueAt]
     private(set) var titles: [String] = []
@@ -62,6 +62,8 @@ final class LivePlayer {
 
     var listening: Bool { if case .none = input { return false }; return !muted }
     private var muted = false
+    var hasFile: Bool { if case .file = input { return true }; return false }
+    var playsRecord: Bool { if case .record = input { return true }; return false }
     /// Changes what Live listens to. The picture follows within about two seconds.
     func listen(to new: Input) {
         if case .file(let track, _) = input { track.cancel() }
@@ -90,10 +92,10 @@ final class LivePlayer {
             case .none: break
             case .file(let track, let clock): hearing = track.hearing(clock.map { max(0, Int($0() * Double(LiveSound.rate))) } ?? heard.count)
             case .microphone(let microphone): hearing = microphone.hearing()
-            case .record(let record): hearing = heard.count < record.count ? record[heard.count] : .silence
+            case .record(let record): hearing = heard.count < record.count && record[heard.count] != .none ? record[heard.count] : nil
             }
         }
-        heard.append(hearing ?? .silence)
+        heard.append(hearing ?? .none)
         show.sound = follower.hear(hearing)
     }
 }
@@ -104,9 +106,10 @@ struct LivePerformance: Codable {
     static let currentFormat = 1
     struct Photograph: Codable { var path: String, bytes: Int64 }
     struct Sound: Codable {
-        /// A sound file that ran from the start.
-        var file: String?
-        /// Otherwise what Live heard: 60 measurements a second, compressed. The sound itself isn't in it.
+        /// The sound file that was played, and when it began in seconds from the start.
+        var file: String?, at: Double?
+        /// What Live heard: 60 measurements a second, compressed. The sound itself isn't in it. A video has
+        /// none, because there the file is heard from the start.
         var heard: Data?
         /// Whether Live listened from the start.
         var fromStart = true

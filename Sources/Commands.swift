@@ -64,6 +64,8 @@ private struct ViewItems: View {
             Toggle("Picks", isOn: Binding(get: { studio.picksOnly }, set: { _ in studio.picksOnly = true }))
         }.disabled(studio.stage != .previews)
         Divider()
+        Button("Play Live") { studio.playLive() }.keyboardShortcut("l").disabled(!studio.canPlayLive)
+        Divider()
         Button("Zoom In") { studio.zoom(1) }.keyboardShortcut("+").disabled(!studio.canZoom(1))
         Button("Zoom Out") { studio.zoom(-1) }.keyboardShortcut("-").disabled(!studio.canZoom(-1))
         Button("Zoom to Fit") { studio.zoom(0) }.keyboardShortcut("0").disabled(!refining)

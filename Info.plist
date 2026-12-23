@@ -26,6 +26,8 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Live moves with the sound around you. Nothing is recorded.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

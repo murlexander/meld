@@ -48,7 +48,7 @@ final class LiveShow {
         /// Seconds that its picture takes to arrive, and how much of that is over.
         let passage: Double
         var progress = 0.0
-        var arrived: Double { LiveShow.ease((progress - delay) / length * 0.92 + 0.04) }
+        var arrived: Double { let t = min(1, max(0, (progress - delay) / length)); return 0.65 * t + 0.35 * LiveShow.ease(t) }
     }
     let settings: LiveSettings
     private let ready: (Int) -> LivePicture?
@@ -115,7 +115,7 @@ final class LiveShow {
         hurry += ((nextWanted && !covered ? 4 : 1) - hurry) * dt * 4
         passage += dt * hurry / passageLength
         advance()
-        if (index < 0 || nextWanted && covered || !held && passage >= 1.2 && time - started >= lasts), let picture = ready(index + 1) {
+        if (index < 0 || nextWanted && covered || !held && passage >= 1.02 && time - started >= lasts), let picture = ready(index + 1) {
             begin(picture, asked: nextWanted)
         }
         tick += 1
@@ -125,9 +125,10 @@ final class LiveShow {
         index += 1
         var random = chance(UInt64(index) &+ 101)
         lasts = settings.change * random.value(0.8...1.25) * (1.2 - 0.5 * wild) * (settings.slow ? 1.6 : 1)
+        if index == 0 { lasts *= 0.4 }
         started = time; nextWanted = false; hurry = 1
-        // Most of the time is on the way. A picture that was asked for comes sooner.
-        passageLength = index == 0 ? 0.5 : min(asked ? 7 : 26, lasts * 0.62) * (settings.slow ? 1.4 : 1)
+        // Almost all of the time is on the way. A picture that was asked for comes sooner.
+        passageLength = index == 0 ? 0.5 : asked ? min(7, lasts * 0.9) * (settings.slow ? 1.6 : 1) : min(90, lasts * 0.94)
         passage = 0
         palettes = picture.palettes
         let art = picture.art, target = LiveLook(art)
@@ -140,14 +141,14 @@ final class LiveShow {
         let darks = random.value(0...1) < 0.5, ground = LiveLook.linear(art.background)
         for (i, layer) in visible.prefix(6).enumerated() {
             sheets.append(Sheet(layer: layer, photograph: picture.photographs[layer.id], ground: i == 0 ? ground : nil,
-                                delay: i == 0 ? 0 : 0.35 + 0.1 * Double(i - 1), length: i == 0 ? 0.92 : 0.6, seed: random.value(0...40),
+                                delay: i == 0 ? 0 : 0.4 + 0.1 * Double(i - 1), length: i == 0 ? 0.97 : 0.55, seed: random.value(0...40),
                                 darksFirst: i == 0 ? darks : !darks, softness: random.value(0.12...0.24), born: flow, passage: passageLength))
         }
         // Old sheets are normally gone long before this. The lowest ones are hidden by now.
         if sheets.count > Self.mostSheets { sheets.removeFirst(sheets.count - Self.mostSheets) }
     }
 
-    static func ease(_ t: Double) -> Double { let t = min(1, max(0, t)); return t * t * t * (t * (t * 6 - 15) + 10) }
+    static func ease(_ t: Double) -> Double { let t = min(1, max(0, t)); return t * t * (3 - 2 * t) }
     private func advance() {
         for i in sheets.indices { sheets[i].progress += hurry / Double(Self.rate) / sheets[i].passage }
         // Whatever lies under a sheet that covers everything is gone.
@@ -181,7 +182,7 @@ final class LiveShow {
         tintGoal = kept; tint = 0.05; tintLength = settings.slow ? 9 : 4.5
     }
     /// Whether the picture has arrived and only drifts, for tests and the contact sheet.
-    var resting: Bool { passage >= 1.2 }
+    var resting: Bool { passage >= 0.98 }
 
     // MARK: What to draw
 
@@ -214,7 +215,7 @@ final class LiveShow {
         a = turn(look.mosaicAngle + 6 * sway(12, 97))
         l.mosaic = .init(f(look.mosaicCell), f(look.mosaicCell / max(0.1, look.mosaicSqueeze)), f(min(1, look.mosaic * loud)), f(flow * (0.22 + 0.2 * w)))
         l.mosaicTurn = .init(a.0, a.1, 0, 0)
-        l.block = .init(f(look.blockSize), f(min(1, look.blocks * loud)), 0.16, 0)
+        l.block = .init(f(look.blockSize), f(min(1, look.blocks * loud)), 0.16, f(flow * 0.3))
         a = turn(look.dotAngle + 4 * sway(13, 89))
         l.screen = .init(f(look.dotCell), f(look.dotMix), f(look.dotLines), f(listening * (0.16 * s.high - 0.14 * s.low)))
         l.screenTurn = .init(a.0, a.1, 0, 0)
@@ -235,9 +236,9 @@ final class LiveShow {
             let age = flow - sheet.born, salt = sheet.seed
             func drift(_ n: Double, _ period: Double) -> Double { sin(2 * .pi * (age / period + n * 0.37 + salt)) - sin(2 * .pi * (n * 0.37 + salt)) }
             // Slowly closer and farther, never so far that an edge shows.
-            layer.scale *= 1 + (0.05 + 0.1 * w) * far * (0.5 - 0.5 * cos(2 * .pi * age / 58)) + breath
-            layer.rotation += (2 + 7 * w) * far * 0.5 * drift(1, 79)
-            layer.x += (0.02 + 0.045 * w) * far * drift(2, 67); layer.y += (0.02 + 0.045 * w) * far * drift(3, 53)
+            layer.scale *= 1 + (0.06 + 0.14 * w) * far * (0.5 - 0.5 * cos(2 * .pi * age / 58)) + breath
+            layer.rotation += (2 + 9 * w) * far * 0.5 * drift(1, 79)
+            layer.x += (0.02 + 0.07 * w) * far * drift(2, 67); layer.y += (0.02 + 0.07 * w) * far * drift(3, 53)
             return LiveUniforms.Sheet(layer, photograph: sheet.photograph, size: size, ratio: ratio, pixel: 1 / long, ground: sheet.ground,
                                       seep: .init(f(sheet.arrived), f(sheet.softness), sheet.darksFirst ? 1 : 0, f(sheet.seed)))
         }

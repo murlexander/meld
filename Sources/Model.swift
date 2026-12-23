@@ -1228,7 +1228,7 @@ struct Artwork: Equatable {
     func problem(with trial: Trial) -> String? {
         photoProblems.isEmpty ? nil : trial.waiting.lazy.compactMap { self.photoProblems[$0] }.first
     }
-    private func photoReader(_ task: CancellableJob = CancellableJob()) -> PhotoReader {
+    func photoReader(_ task: CancellableJob = CancellableJob()) -> PhotoReader {
         var known: [SourceOrigin: SourceImage] = [:]
         for trial in trials { for layer in trial.art.layers + trial.original.layers {
             if let image = layer.image, let origin = image.origin { known[origin] = image }

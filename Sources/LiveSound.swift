@@ -7,6 +7,8 @@ struct LiveHearing: Equatable {
     /// Decibels from -80 (0) to 0 (255) of everything, 20-200 Hz, 200-2500 Hz and 2500-10000 Hz.
     var bytes: (UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0)
     static let silence = LiveHearing()
+    /// Live wasn't listening. No sound measures like this.
+    static let none = LiveHearing((0, 255, 255, 255))
     static func == (a: Self, b: Self) -> Bool { a.bytes == b.bytes }
     var decibels: SIMD4<Double> { SIMD4(Double(bytes.0), Double(bytes.1), Double(bytes.2), Double(bytes.3)) / 255 * 80 - 80 }
     init() {}
@@ -65,7 +67,7 @@ enum LiveSound {
     }
 
     /// Turns what is heard into levels that breathe. It adapts to a quiet or a loud source, rises in
-    /// about a quarter of a second and sinks in about one.
+    /// about a fifth of a second and sinks in about half a second.
     struct Follower {
         var slow = false
         private var ceiling = SIMD4<Double>(repeating: -24), first = SIMD4<Double>(), second = SIMD4<Double>()
@@ -81,7 +83,7 @@ enum LiveSound {
             for i in 0..<4 {
                 ceiling[i] = decibels[i] > ceiling[i] ? ceiling[i] + (decibels[i] - ceiling[i]) * toward(0.25) : max(-46, ceiling[i] - 1.0 * dt)
                 let height = min(1, max(0, (decibels[i] - ceiling[i] + 24) / 24)), target = height * height
-                first[i] += (target - first[i]) * toward(target > first[i] ? 0.12 : 0.65)
+                first[i] += (target - first[i]) * toward(target > first[i] ? 0.08 : 0.42)
                 second[i] += (first[i] - second[i]) * toward(0.11)
             }
             levels.loud = second[0]; levels.low = second[1]; levels.mid = second[2]; levels.high = second[3]

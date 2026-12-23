@@ -237,6 +237,7 @@ private struct TrialsToolbar: View, Equatable {
             ToolbarItem { MakeButton(studio: studio) }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed) }
             ToolbarItem { VariationsButton(studio: studio) }
+            ToolbarItem { LiveButton(studio: studio) }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed) }
             ToolbarItem { ExportPicksButton(studio: studio) }
         }
@@ -281,6 +282,16 @@ private struct TrialsToolbar: View, Equatable {
                 .disabled(!studio.canMakeTrials).accessibilityIdentifier("make")
                 .help("Make 36 previews from the folder (⌘R). Picks and adjusted previews stay. The arrow sets the format.")
             }
+        }
+    }
+    private struct LiveButton: View {
+        var studio: Studio
+        var body: some View {
+            Button { studio.playLive() } label: {
+                Label { Text("Play Live") } icon: { Image(nsImage: NSImage(systemSymbolName: "play", accessibilityDescription: "Play Live")!) }
+            }
+            .disabled(!studio.canPlayLive).accessibilityIdentifier("live")
+            .help("Play your picks, or the folder if there are none, as one moving picture that fills the screen (⌘L)")
         }
     }
     private struct ExportPicksButton: View {

@@ -111,6 +111,23 @@ enum UISnapshot {
             (studio, store) = open(); both("14-session-problem"); store.release()
             try? FileManager.default.removeItem(at: home)
         }
+        /// The Live window, with the performance moved on by hand, because nothing refreshes behind the screen.
+        func live() {
+            guard let session = try? studio.liveSession(display: nil) else { print("Live can’t play here"); return }
+            session.window.setFrame(CGRect(x: -30000, y: -30000, width: 1280, height: 720), display: false); session.window.orderBack(nil)
+            func play(_ seconds: Double) { for _ in 0..<Int(seconds * 30) { session.screen.step(1 / 30); pump(0.004) } }
+            wait { session.screen.step(1 / 30); return !session.titles.isEmpty }
+            play(16); photograph(session.window, "15-live")
+            session.screen.moved?(); play(1); photograph(session.window, "15-live-controls")
+            session.act(.cue(.hold)); for _ in 0..<3 { session.act(.cue(.wilder)) }
+            session.controls.say(LiveSound.Problem.refused.localizedDescription); play(1); photograph(session.window, "15-live-message")
+            session.window.setContentSize(session.window.contentMinSize); session.controls.wake(); play(1); photograph(session.window, "15-live-minimum")
+            session.end()
+        }
+        if args.contains("--live-only") {
+            studio.setSourceFolder(source); wait { studio.canPlayLive }
+            both("1-material-live"); live(); window.close(); exit(0)
+        }
         func resize(_ width: CGFloat, _ height: CGFloat) { window.setContentSize(CGSize(width: width, height: height)) }
         both("0-start-without-folder")
         studio.setSourceFolder(source)
@@ -184,6 +201,7 @@ enum UISnapshot {
         print("window with every panel at the minimum: \(window.frame.size)")
         studio.showTrials(); studio.tab = .adjust; studio.layersShown = false
         window.setFrame(regularFrame, display: false)
+        live()
         sessions()
         window.close()
         exit(0)

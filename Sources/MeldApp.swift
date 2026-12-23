@@ -22,6 +22,7 @@ private typealias AppState<Value> = SwiftUI.State<Value>
         if CommandLine.arguments.contains("--self-test") { SelfTest.run(); exit(0) }
         if CommandLine.arguments.contains("--session-child") { SessionChild.run() }
         if CommandLine.arguments.contains("--benchmark") { Benchmark.run() }
+        if CommandLine.arguments.contains("--live-benchmark") { LiveBenchmark.run() }
         if CommandLine.arguments.contains("--ui-snapshot") { UISnapshot.run() }
         if CommandLine.arguments.contains("--ui-benchmark") { UIBenchmark.run() }
         let isolated = CommandLine.arguments.contains("--ui-test")
