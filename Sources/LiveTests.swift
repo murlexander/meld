@@ -1,8 +1,8 @@
 import AppKit
 import AVFoundation
 
-/// Checks for Live: its look, its sound analysis, that a performance can be repeated, that nothing can
-/// strobe, that memory stays flat, and the command. The microphone is never used: the sound comes from
+/// Checks for Live: its look, its sound analysis, that a performance can be repeated, how much can flash,
+/// that lost photographs and devices don't end it, that memory stays flat, and the command. The microphone is never used: the sound comes from
 /// generated signals and files.
 @MainActor
 enum LiveTests {
@@ -11,13 +11,14 @@ enum LiveTests {
     static func run(output: URL) throws {
         let (root, photos) = try begin(output)
         let urls = try MaterialLoader.scan(photos).urls, renderer = try LiveRenderer()
-        try sound(root)
+        try sound(root); try longSound(root); try microphone()
         try look(urls, renderer, root)
         try repeats(urls, renderer)
         try cues(urls, renderer)
+        try lost(urls, renderer, root); try slowDrive(urls, renderer); try rush(urls, renderer); try tempo(urls, renderer)
         try light(urls, renderer)
         try flow(urls, renderer)
-        try controls(urls, renderer)
+        try controls(urls, renderer); try music(urls, renderer, root)
         try soak(urls, renderer)
     }
     /// A suite of its own, because it starts processes and can run beside the other.
@@ -33,6 +34,7 @@ enum LiveTests {
         for i in 0..<6 { try photograph(i).write(to: photos.appendingPathComponent("Photo \(i).png")) }
         return (root, photos)
     }
+    private static func rest(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     private static func check(_ condition: Bool, _ message: String) {
         guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) }
         print("PASS: \(message)")
@@ -98,8 +100,8 @@ enum LiveTests {
 
         let file = root.appendingPathComponent("tones.wav")
         try write([Float](repeating: 0, count: 48_000) + tone(80, 0.5, seconds: 1) + tone(5000, 0.5, seconds: 1), to: file)
-        let track = try LiveSound.Track(file), quiet = track.hearing(30).decibels, low = track.hearing(90).decibels, high = track.hearing(150).decibels
-        check(abs(track.seconds - 3) < 0.01 && quiet.x == -80 && low.y > low.w + 25 && high.w > high.y + 25 && track.hearing(30 + 180) == track.hearing(30), "a sound file is heard at the right moments, and repeats")
+        let track = try LiveSound.Track(file), quiet = track.hearing(at: 0.5).decibels, low = track.hearing(at: 1.5).decibels, high = track.hearing(at: 2.5).decibels
+        check(abs(track.seconds - 3) < 0.01 && quiet.x == -80 && low.y > low.w + 25 && high.w > high.y + 25 && track.hearing(at: 3.5) == track.hearing(at: 0.5), "a sound file is heard at the right moments, and repeats")
         do { _ = try LiveSound.Track(root.appendingPathComponent("photos/Photo 0.png")); check(false, "a picture isn't music") }
         catch { check(error.localizedDescription.contains("can’t be played"), "a file that isn't sound is explained") }
 
@@ -118,6 +120,62 @@ enum LiveTests {
         check(loud.step < 0.08 && strobe.step < 0.08 && loud.levels[60].presence < 0.6 && loud.levels.last!.presence == 1, "levels breathe: none changes by more than \(percent(max(loud.step, strobe.step))) in a sixtieth of a second")
         check(swing(loud.levels) > 0.25 && swing(strobe.levels) < swing(loud.levels) * 0.6 && slow.step < loud.step * 0.6, "a beat can be seen (\(percent(swing(loud.levels)))), nine beats a second blur together (\(percent(swing(strobe.levels))))")
         check(abs(soft.levels.last!.swell - loud.levels.last!.swell) < 0.12, "a quiet room moves the picture as a loud one does")
+    }
+
+    /// A file that is still being measured when Live starts to listen to it a second time, and one that repeats.
+    private static func longSound(_ root: URL) throws {
+        let long = root.appendingPathComponent("long.wav"), rate = 8000.0
+        try write(tone(200, 0.5, seconds: 40 * 60, rate: rate), to: long, rate: rate)
+        let track = try LiveSound.Track(long), player = LivePlayer(LiveSettings(), material: Blank(), waits: true)
+        player.listen(to: .file(track, clock: nil)); player.listen(to: .file(track, clock: { 0 }))
+        check(track.hearing(at: 39 * 60).decibels.x > -12, "a long file goes on being measured when Live gets its clock")
+        player.listen(to: .none); player.end()
+        // 1.0031 s, low and then high: after an hour of repeats the sixtieths would be seconds off.
+        let loop = root.appendingPathComponent("loop.wav"), length = 48_149
+        try write(Array((tone(80, 0.5, seconds: 0.5) + tone(5000, 0.5, seconds: 0.6))[0..<length]), to: loop)
+        let round = try LiveSound.Track(loop), rounds = [1.0, 60, 1800, 3600]
+        check(rounds.allSatisfy { n in
+            let start = n * Double(length) / 48_000, low = round.hearing(at: start + 0.3).decibels, high = round.hearing(at: start + 0.8).decibels
+            return low.y > low.w + 20 && high.w > high.y + 20
+        }, "a file that repeats for an hour is still heard where it plays")
+    }
+    /// Delivers what the test tells it to, in place of a microphone.
+    private final class Pretend: LiveSoundSource {
+        var changed: (() -> Void)?, deliver: ((UnsafeBufferPointer<Float>) -> Void)?, starts = 0, refuses = false
+        func start(_ deliver: @escaping (UnsafeBufferPointer<Float>) -> Void) throws -> Double {
+            starts += 1
+            if refuses { throw LiveSound.Problem.noInput }
+            self.deliver = deliver; return 48_000
+        }
+        func stop() { deliver = nil }
+        func say(_ samples: [Float]) { samples.withUnsafeBufferPointer { deliver?($0) } }
+    }
+    private static func microphone() throws {
+        let source = Pretend(); var time = 100.0, told: [String] = []
+        let microphone = LiveSound.Microphone(source, now: { time })
+        microphone.trouble = { told.append($0) }
+        try microphone.start()
+        source.say(tone(100, 0.5, seconds: 0.1))
+        let loud = microphone.hearing().decibels.x; time += 0.4; let still = microphone.hearing().decibels.x; time += 0.2
+        check(loud > -12 && still == loud && microphone.hearing() == .silence, "a microphone that stops is silence after half a second")
+        check(SelfTest.settle({ source.starts == 2 }, step: 0.02), "and is started again")
+        check(SelfTest.settle({ told.count == 1 }, step: 0.02) && told[0].contains("stopped"), "which is said: \(told.first ?? "")")
+        source.refuses = true
+        for _ in 0..<40 { time += 1; _ = microphone.hearing(); rest(0.02) }
+        let tries = source.starts
+        check((6...12).contains(tries) && told.count == 1, "a start that fails is tried every few seconds (\(tries) times in 40 s) and not said again")
+        source.refuses = false; time += 6; _ = microphone.hearing()
+        check(SelfTest.settle({ source.starts == tries + 1 && source.deliver != nil }, step: 0.02), "it starts when the device is back")
+        source.say(tone(100, 0.5, seconds: 0.1)); check(microphone.hearing().decibels.x > -12, "and is heard")
+        source.changed?(); _ = microphone.hearing()
+        check(SelfTest.settle({ source.starts == tries + 2 && source.deliver != nil }, step: 0.02), "another device is taken at once")
+        source.say(tone(100, 0.5, seconds: 0.1)); rest(0.6)
+        check(microphone.hearing().decibels.x > -12 && told.count == 1, "without a word when it works"); microphone.stop()
+    }
+    /// A plain picture, for what has nothing to do with photographs.
+    private final class Blank: LiveMaterial {
+        let choices = 1, lost: String? = nil; var patient = true
+        func picture(_ place: Int, using: [Int]?) throws -> LivePicture { LivePicture(art: Artwork(), title: "Blank", photographs: [:], palettes: []) }
     }
 
     // MARK: Look
@@ -176,7 +234,7 @@ enum LiveTests {
         check(back.settings == settings && back.cues == cues && heard == first.player.heard && back.missing == nil && back.photographs?.count == urls.count, "a performance file holds everything (\((try Data(contentsOf: file)).count) bytes)")
         check(try apart(first.pictures, shots(back.settings, .record(heard)).pictures) < 0.05, "a performance played from its file is the same again")
         record.photographs?[0].bytes += 1; check(record.missing?.contains("has changed") == true, "a changed photograph is noticed")
-        for (from, to, says) in [("\"format\" : 1", "\"format\" : 9", "newer"), ("\"change\" : 5", "\"change\" : 0.01", "can’t use"), ("\"settings\"", "\"sittings\"", "isn’t a Meld performance")] {
+        for (from, to, says) in [("\"format\" : 2", "\"format\" : 9", "newer"), ("\"change\" : 5", "\"change\" : 0.01", "can’t use"), ("\"settings\"", "\"sittings\"", "isn’t a Meld performance")] {
             try String(decoding: back.data(), as: UTF8.self).replacingOccurrences(of: from, with: to).write(to: file, atomically: true, encoding: .utf8)
             do { _ = try LivePerformance(contentsOf: file); check(false, "a wrong performance file is refused") } catch { check(error.localizedDescription.contains(says), "a wrong performance file is explained: \(error.localizedDescription)") }
         }
@@ -210,6 +268,146 @@ enum LiveTests {
         check(plain.show.sheets.count <= LiveShow.mostSheets && ordinary.show.sheets.count < LiveShow.mostSheets, "covered sheets are let go")
     }
 
+    // MARK: Lost photographs and slow drives
+
+    private static func lost(_ urls: [URL], _ renderer: LiveRenderer, _ root: URL) throws {
+        let fm = FileManager.default, drive = root.appendingPathComponent("drive", isDirectory: true), away = root.appendingPathComponent("away", isDirectory: true)
+        try fm.copyItem(at: urls[0].deletingLastPathComponent(), to: drive)
+        // More than Live keeps in memory, or it wouldn't notice that they are gone.
+        for (i, url) in urls.enumerated() { try fm.copyItem(at: url, to: drive.appendingPathComponent("second \(i) \(url.lastPathComponent)")) }
+        let there = try fm.contentsOfDirectory(at: drive, includingPropertiesForKeys: nil).sorted { $0.path < $1.path }, settings = LiveSettings(seed: 4, change: 5, wild: 0.6)
+        func go(_ player: LivePlayer, to index: Int) -> Bool {
+            SelfTest.settle({ player.press(.next); player.advance(to: player.show.tick + 60); return player.show.index >= index }, step: 0.005)
+        }
+        let player = LivePlayer(settings, material: folder(there, settings, renderer), waits: false, patience: 0.2)
+        check(go(player, to: 3) && player.takeNews() == nil, "a performance begins")
+        try fm.moveItem(at: drive, to: away)
+        check(go(player, to: 15), "it goes on with the photographs at hand when the drive is gone")
+        let news = player.takeNews() ?? ""
+        check(news.contains("can’t be read") && go(player, to: 20) && player.takeNews() == nil && player.complaints.count == 1, "which is said once: \(news)")
+        try fm.moveItem(at: away, to: drive)
+        check(go(player, to: 20 + 3 * there.count) && Set(player.starts.suffix(2 * there.count).flatMap(\.uses)).count == there.count, "all photographs are used again when they are back"); player.end()
+
+        /// Counts how often it is asked.
+        final class Counting: LiveMaterial {
+            let inner: LiveMaterial; private(set) var asked = 0
+            init(_ inner: LiveMaterial) { self.inner = inner }
+            var choices: Int { inner.choices }; var lost: String? { inner.lost }
+            var patient: Bool { get { inner.patient } set { inner.patient = newValue } }
+            func picture(_ place: Int, using: [Int]?) throws -> LivePicture { asked += 1; return try inner.picture(place, using: using) }
+        }
+        try fm.moveItem(at: drive, to: away)
+        let counting = Counting(folder(there, settings, renderer)), waiting = LivePlayer(settings, material: counting, waits: false, patience: 0.2)
+        for _ in 0..<12 { waiting.advance(to: waiting.show.tick + 12); rest(0.1) }
+        let asked = counting.asked, words = waiting.takeNews() ?? ""
+        check((3...9).contains(asked) && waiting.show.index == -1 && words.contains("can’t be found") && waiting.takeNews() == nil, "without any photograph it asks quietly (\(asked) times in 6 waits): \(words)")
+        try fm.moveItem(at: away, to: drive)
+        check(go(waiting, to: 1), "and begins when they appear"); waiting.end()
+        let film = LivePlayer(settings, material: folder([root.appendingPathComponent("none.png")], settings, renderer), waits: true); film.advance(to: 10)
+        check(film.hopeless && film.problem != nil, "a video doesn’t wait for them")
+
+        // Picks: one of two is gone.
+        let materials = urls.prefix(3).compactMap { MaterialLoader().load($0, maximum: 800) }.map { PreparedMaterial($0.layer) }
+        var broken = false
+        let entries = [CompositionStyle.flow, .vortex].enumerated().map { i, style in
+            LivePictures.Entry(title: style.rawValue) { if broken { throw LiveProblem.missing("\(style.rawValue) is gone.") }; return TrialGenerator.compose(materials, style: style, aspect: "Landscape", seed: UInt64(i)) }
+        }
+        let picks = LivePlayer(settings, material: LivePictures(entries, seed: 1, ratio: 16 / 9, renderer: renderer), waits: false, patience: 0.2)
+        check(go(picks, to: 2), "picks play"); broken = true
+        check(go(picks, to: 8) && picks.takeNews() == "Flow is gone." || picks.complaints.count == 1, "and go on as relatives of the last ones when their photographs are gone"); picks.end()
+    }
+    /// Photographs that take their time, in a window that doesn't wait, and then the same as a video.
+    private static func slowDrive(_ urls: [URL], _ renderer: LiveRenderer) throws {
+        final class Slow: LiveMaterial {
+            let inner: LiveMaterial; var random = RecipeRandom(seed: 1)
+            init(_ inner: LiveMaterial) { self.inner = inner }
+            var choices: Int { inner.choices }; var lost: String? { inner.lost }
+            var patient: Bool { get { inner.patient } set { inner.patient = newValue } }
+            func picture(_ place: Int, using: [Int]?) throws -> LivePicture { usleep(UInt32(random.value(100_000...400_000))); return try inner.picture(place, using: using) }
+        }
+        let settings = LiveSettings(seed: 8, change: 5, wild: 0.6), cues = stride(from: 0.5, to: 20, by: 1.5).map { LiveCueAt(at: $0, cue: .next) }
+        let window = LivePlayer(settings, material: Slow(folder(urls, settings, renderer)), cues: cues, waits: false)
+        while window.show.tick < 20 * 120 { window.advance(to: window.show.tick + 12); usleep(8000) }
+        window.end()
+        var record = LivePerformance(seconds: 20, settings: settings, shape: [320, 180])
+        record.photographs = LivePerformance.photographs(urls); record.cues = window.show.log; record.starts = window.starts
+        let file = urls[0].deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("slow.performance.json")
+        try record.data().write(to: file)
+        let back = try LivePerformance(contentsOf: file)
+        func film(_ starts: [LiveStart]) -> LivePlayer { let player = LivePlayer(settings, material: folder(urls, settings, renderer), cues: back.cues, starts: starts, waits: true); player.advance(to: 20 * 120); return player }
+        func light(_ player: LivePlayer) throws -> [UInt8] { var frame = player.show.frame(width: small.width, height: small.height, seconds: 100); frame.look.finish.z = 1000; renderer.reset(); return try renderer.pixels(frame, width: small.width, height: small.height) }
+        let same = film(back.starts ?? []), other = film([])
+        let a = try light(window), b = try light(same), apart = Double(a.indices.reduce(0) { $0 + abs(Int(a[$1]) - Int(b[$1])) }) / Double(a.count)
+        check(window.starts.count > 2 && same.starts == window.starts && same.titles == window.titles && apart < 0.05 && other.starts != window.starts, "a performance from a slow drive has its pictures at the same moments in a video (\(window.starts.count) pictures, \(String(format: "%.2f", apart)) levels apart)")
+        var old = String(decoding: try record.data(), as: UTF8.self).replacingOccurrences(of: "\"format\" : 2", with: "\"format\" : 1")
+        old = old.replacingOccurrences(of: "\"starts\" :", with: "\"unknown\" :"); try old.write(to: file, atomically: true, encoding: .utf8)
+        let first = try LivePerformance(contentsOf: file); check(first.format == 1 && first.starts == nil && first.cues == back.cues, "a performance file of the first version still opens")
+        for shape in ["[\n    1,\n    1\n  ]", "[ ]", "[ 0, 720 ]", "[ 320 ]", "[ -5, 200 ]", "[ 16000, 16000 ]"] {
+            let text = String(decoding: try record.data(), as: UTF8.self), range = text.range(of: "\"shape\" : \\[[^\\]]*\\]", options: .regularExpression)!
+            try text.replacingCharacters(in: range, with: "\"shape\" : " + shape).write(to: file, atomically: true, encoding: .utf8)
+            do { _ = try LivePerformance(contentsOf: file); check(false, "a wrong size is refused") } catch { guard error.localizedDescription.contains("which Meld can’t use") else { check(false, "a wrong size is explained: \(error.localizedDescription)"); return } }
+        }
+        check(true, "sizes such as 1 × 1 are refused with a reason")
+    }
+
+    // MARK: Pace
+
+    /// Recipes of six layers with Next every half second: nothing may jump.
+    private static func rush(_ urls: [URL], _ renderer: LiveRenderer) throws {
+        let materials = urls.compactMap { MaterialLoader().load($0, maximum: 800) }.map { PreparedMaterial($0.layer) }
+        let entries = (0..<8).map { n in LivePictures.Entry(title: "Six") {
+            var art = TrialGenerator.compose(materials, style: [.flow, .vortex, .slits][n % 3], aspect: "Landscape", seed: UInt64(n))
+            var more = n
+            while art.layers.count < 6 { var layer = materials[more % materials.count].layer; layer.id = UUID(); layer.opacity = 0.5; layer.blend = .normal; layer.scale = 1.6; more += 1; art.layers.append(layer) }
+            return art
+        } }
+        let settings = LiveSettings(seed: 3, change: 5, wild: 0.4)
+        renderer.reset()
+        let player = LivePlayer(settings, material: LivePictures(entries, seed: 1, ratio: 16 / 9, renderer: renderer), cues: stride(from: 1, to: 30, by: 0.5).map { LiveCueAt(at: $0, cue: .next) }, waits: true)
+        var last: [Float]?, moves: [Double] = [], bends: [Double] = [], length = player.show.look.wavelength, sheets = 0
+        for i in 0..<900 {
+            player.advance(to: (i + 1) * 4)
+            if i > 0 { bends.append(abs(player.show.look.wavelength - length)) }; length = player.show.look.wavelength; sheets = max(sheets, player.show.sheets.count)
+            var frame = player.show.frame(width: small.width, height: small.height, seconds: 1 / 30.0); frame.look.finish.z = 1000 // The picture itself, without the limit on light.
+            let bytes = try renderer.pixels(frame, width: small.width, height: small.height)
+            var now = [Float](repeating: 0, count: 32 * 18)
+            for y in 0..<180 { for x in 0..<320 { now[y / 10 * 32 + x / 10] += Float(bytes[(y * 320 + x) * 4 + 1]) / 25_500 } }
+            if let last, i > 30 { moves.append(Double(zip(last, now).reduce(Float(0)) { $0 + abs($1.0 - $1.1) } / Float(now.count))) }
+            last = now
+        }
+        // A change that is fast grows and ends over several frames. A cut stands out from the frames beside it.
+        func cut(_ v: [Double]) -> Double { (1..<v.count - 1).map { v[$0] - max(v[$0 - 1], v[$0 + 1]) }.max()! }
+        check(player.show.index > 8 && sheets > 12 && cut(moves) < 0.012 && moves.max()! < 0.12 && cut(bends) < 0.02 && bends.max()! < 0.2, "six layers with Next every half second never cut (\(player.show.index + 1) pictures, \(sheets) sheets, no frame changes by \(String(format: "%.1f", cut(moves) * 100))% more than the ones beside it, the fastest by \(String(format: "%.1f", moves.max()! * 100))%, wavelength by \(String(format: "%.3f", bends.max()!)))")
+    }
+    private static func tempo(_ urls: [URL], _ renderer: LiveRenderer) throws {
+        let settings = LiveSettings(seed: 12, change: 10, wild: 0.4), player = LivePlayer(settings, material: folder(urls, settings, renderer), waits: true)
+        var kinds: [LiveShow.Tempo] = [], last: [Float]?, quiet: [Float] = [], began: [Int] = []
+        renderer.reset()
+        for i in 0..<1200 {
+            player.advance(to: (i + 1) * 24)
+            if player.show.index >= began.count { began.append(player.show.tick); kinds.append(player.show.tempo); last = nil }
+            guard player.show.resting else { last = nil; continue }
+            var frame = player.show.frame(width: small.width, height: small.height, seconds: 0.2); frame.look.finish.z = 1000; frame.look.finish.x = 0
+            let bytes = try renderer.pixels(frame, width: small.width, height: small.height), now = (0..<small.width * small.height).map { Float(bytes[$0 * 4 + 1]) }
+            if let last { quiet.append(zip(last, now).reduce(Float(0)) { $0 + abs($1.0 - $1.1) } / Float(now.count)) }
+            last = now
+        }
+        let lengths = zip(began, began.dropFirst()).dropFirst().map { Double($1 - $0) / 120 }, still = quiet.sorted()[quiet.count / 20]
+        check(zip(kinds, kinds.dropFirst()).allSatisfy { $0 != $1 } && lengths.max()! > 2.2 * lengths.min()!, "no two pictures in a row have the same tempo (\(String(format: "%.0f to %.0f", lengths.min()!, lengths.max()!)) s at 10)")
+        check(quiet.count > 100 && still > 0.12, "a picture that has arrived keeps moving (\(String(format: "%.2f", still)) levels of 255 in a fifth of a second in its quietest moments)")
+        // The order of a folder: blocks are rare, tiles never come, and mirrors never cover a half.
+        var styles: [CompositionStyle] = []
+        for n in 0..<8 { styles += LiveFolder.bag(seed: UInt64(n), after: styles.last) }
+        check(styles.filter { $0 == .blocks }.count == 8 && !styles.contains(.tiles) && zip(styles, styles.dropFirst()).filter { $0 == $1 }.count <= 2, "blocks come once in sixteen pictures")
+        var random = RecipeRandom(seed: 5), all = true
+        for _ in 0..<200 {
+            var look = LiveLook(); look.foldX = 0.5; look.foldY = -0.45; look.stage(&random)
+            var cut = LiveLook(); cut.foldX = 0.4; cut.blocks = 1; cut.slits = 1; cut.slitWaves = 3; cut.stage(&random)
+            all = all && (look.foldX == 0) != (look.foldY == 0) && abs(look.foldX) + abs(look.foldY) < 0.33 && cut.blockReach <= 0.3 && hypot(cut.blockX - 0.5, cut.blockY - 0.5) > 0.25 && cut.foldX == 0 && cut.slitCell >= 0.05 && cut.slitWaves < 1.4
+        }
+        check(all, "one mirror at most, away from the middle and never of a structure, blocks only in one part beside it, and broad strips")
+    }
+
     // MARK: Light
 
     private static func light(_ urls: [URL], _ renderer: LiveRenderer) throws {
@@ -229,15 +427,34 @@ enum LiveTests {
             let rise = zip(whole, whole.dropFirst()).map { $1[16] - $0[16] }.max()! * Float(fps), flashes = LiveLight.flashes(whole.map { $0[16] }, fps: Double(fps))
             check(flashes <= 1 && rise < 0.2 && whole.map { $0[16] }.max()! > (rate == 1 ? 0.05 : 0.005), "black and white \(Int(rate)) times a second gives \(flashes) flashes, and light rises by \(String(format: "%.2f", rise)) a second at most")
         }
-        // The worst that can be played: the wildest setting, next all the time, black on and off, and a strobing sound.
-        let strobe = (0..<900).map { LiveHearing(decibels: SIMD4(repeating: $0 % 8 < 4 ? 0 : -80)) }
-        let cues = stride(from: 0.5, to: 12, by: 0.5).map { LiveCueAt(at: $0, cue: .next) } + stride(from: 3, to: 12, by: 1.3).map { LiveCueAt(at: $0, cue: .black) } + stride(from: 1, to: 12, by: 0.7).map { LiveCueAt(at: $0, cue: .palette) }
-        for wild in [0.4, 1.0] {
-            var light: [[Float]] = []
-            _ = try play(urls, LiveSettings(seed: 9, change: 5, wild: wild), renderer, seconds: 12, fps: fps, cues: cues, input: .record(strobe)) { _, bytes, _ in light.append(luminance(bytes)) }
-            let whole = LiveLight.flashes(light.map { $0[16] }, fps: Double(fps)), parts = (0..<16).map { part in LiveLight.flashes(light.map { $0[part] }, fps: Double(fps)) }.max()!
-            check(whole <= 1 && parts <= 2, "every key and a strobing sound at \(percent(wild)) wild: \(whole) flashes a second in the whole picture, \(parts) in any sixteenth")
+        // The count in small squares. A patch of a tenth of the width that blinks five times a second fills a
+        // field of ten degrees by its share of it, and a red one counts even when its light stays the same.
+        func blink(_ rate: Double, _ on: SIMD4<Float>, _ off: SIMD4<Float>) -> LiveFlashes {
+            var count = LiveFlashes(columns: 48, rows: 27, fps: 60)
+            for i in 0..<180 {
+                var cells = [SIMD4<Float>](repeating: SIMD4(0.3, 0.3, 0.3, 1), count: 48 * 27)
+                for y in 10..<14 { for x in 20..<25 { cells[y * 48 + x] = (Double(i) / 60 * rate).truncatingRemainder(dividingBy: 1) < 0.5 ? on : off } }
+                cells.withUnsafeBufferPointer { count.add($0) }
+            }
+            return count
         }
+        let grey = SIMD4<Float>(0.5, 0.5, 0.5, 1), black = SIMD4<Float>(0, 0, 0, 1), red = SIMD4<Float>(0.9, 0.02, 0.02, 1), same = SIMD4<Float>(0.21, 0.21, 0.21, 1)
+        let fast = blink(5, grey, black), slow = blink(2, grey, black), reds = blink(5, red, same)
+        check(abs(fast.fields[0].light - 20 / 144.0) < 0.001 && fast.worst > 0.24 && slow.worst == 0 && reds.whole.light == 0 && abs(reds.fields[0].red - 20 / 144.0) < 0.001, "the count in small squares finds a blinking patch and a red one, and not two flashes a second")
+        // The worst that can be played: the wildest setting, Next every second, and a beat or a strobing sound.
+        var worst = 0.0, whole = 0
+        for (seed, beat) in [(UInt64(1), 0), (2, 20), (9, 8)] {
+            let sound = (0..<900).map { LiveHearing(decibels: SIMD4(repeating: beat > 0 && $0 % beat < beat / 3 + 1 ? 0 : -80)) }
+            let cues = stride(from: 1, to: 14, by: 1).map { LiveCueAt(at: $0, cue: .next) } + (beat == 8 ? stride(from: 3, to: 14, by: 0.7).map { LiveCueAt(at: $0, cue: $0 < 8 ? .black : .palette) } : [])
+            var count = LiveFlashes(columns: 160, rows: 90, fps: Double(fps)), light: [Float] = []
+            _ = try play(urls, LiveSettings(seed: seed, wild: 1), renderer, seconds: 14, fps: fps, cues: cues, input: beat > 0 ? .record(sound) : .none) { _, bytes, _ in
+                var cells = [SIMD4<Float>](repeating: .zero, count: 160 * 90)
+                for y in 0..<180 { for x in 0..<320 { let i = (y * 320 + x) * 4; cells[y / 2 * 160 + x / 2] += SIMD4(toLight[Int(bytes[i + 2])], toLight[Int(bytes[i + 1])], toLight[Int(bytes[i])], 1) / 4 } }
+                cells.withUnsafeBufferPointer { count.add($0) }; light.append(luminance(bytes)[16])
+            }
+            worst = max(worst, count.worst); whole = max(whole, LiveLight.flashes(light, fps: Double(fps)))
+        }
+        check(worst <= 0.15 && whole <= 1, "at the wildest with Next every second, at most \(String(format: "%.1f", worst * 100))% of any field of ten degrees flashes over three times a second (the usual limit is 25%), and the whole picture \(whole) times")
     }
 
     // MARK: Change without cuts
@@ -277,14 +494,53 @@ enum LiveTests {
         let music = urls[0].deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tones.wav")
         let record = try session.record()
         check(record.cues.map(\.cue) == [.hold, .wilder, .calmer, .calmer, .black] && record.sound == nil && record.photographs?.count == urls.count && record.settings == settings, "what was played can be saved")
-        check(FileManager.default.fileExists(atPath: music.path), "the music is there") // It isn't played: a test makes no sound.
+        check(FileManager.default.fileExists(atPath: music.path), "the music is there")
+        // A message comes without the bar, and goes.
+        session.controls.say("Something", seconds: 0.3)
+        check(session.controls.message != nil && !session.controls.shown && SelfTest.settle({ session.screen.step(0.02); return session.controls.message == nil }, step: 0.02) && !session.controls.shown, "a message comes alone and goes by itself")
+        // The graphics card refuses for a while.
+        for _ in 0..<50 where session.screen.frames < 4 { session.screen.step(0.02); rest(0.02) }
+        let drawn = session.screen.frames
+        if drawn > 0 {
+            var refused = 0, said = ""
+            session.screen.failed = { said = $0 }
+            renderer.failure = { refused += 1; return LiveRenderer.Problem.failed("A test.") }
+            check(SelfTest.settle({ session.screen.step(0.02); return !said.isEmpty }, step: 0.02) && (5...60).contains(refused), "a picture that can’t be drawn is tried again (\(refused) times) and said: \(said)")
+            renderer.failure = nil
+            check(SelfTest.settle({ session.screen.step(0.02); return session.screen.frames > drawn + 3 && session.screen.failures == 0 }, step: 0.02), "and comes back")
+        } else { print("SKIPPED: this Mac gives no drawable to a window that isn’t open, so a drawing failure wasn’t tried") }
+        LiveSession.shelf = music.deletingLastPathComponent().appendingPathComponent("shelf", isDirectory: true)
+        for _ in 0..<240 { session.screen.step(0.1) }
         var ended = 0; session.whenEnded = { _ in ended += 1 }
         check(key(53) && ended == 1, "Esc ends it"); session.end(); check(ended == 1, "only once")
+        let kept = try session.kept.map(LivePerformance.init(contentsOf:))
+        check(kept?.seconds ?? 0 > 20 && kept?.cues.count == 5 && kept?.starts?.isEmpty == false, "a performance that wasn’t saved is kept: \(session.kept?.lastPathComponent ?? "no")")
+    }
+    /// Music that is paused in the window, silently, and what a video makes of it.
+    private static func music(_ urls: [URL], _ renderer: LiveRenderer, _ root: URL) throws {
+        LiveSession.silent = true
+        let settings = LiveSettings(seed: 2), session = LiveSession(.init(settings: settings, folder: "/photos", photographs: urls), material: { LiveFolder(urls, name: "photos", seed: settings.seed, ratio: $0, renderer: renderer) }, renderer: renderer, ratio: 16 / 9)
+        let file = root.appendingPathComponent("loop.wav")
+        /// In real time, because the music is.
+        func play(_ seconds: Double) { let start = CACurrentMediaTime(); var last = start; while last < start + seconds { usleep(15_000); let now = CACurrentMediaTime(); session.screen.step(now - last); last = now; RunLoop.main.run(until: Date()) } }
+        play(0.5); session.listen(to: .file(file)); play(1.5); session.act(.cue(.sound)); play(1); session.act(.cue(.sound)); play(1.2)
+        let record = try session.record(), parts = record.sound?.parts ?? []
+        guard parts.count >= 2, let first = parts.first, let last = parts.last else { check(false, "music that was paused stays in the performance (\(parts))"); return }
+        let pause = zip(parts, parts.dropFirst()).map { $1.at - $0.until! }.max()!
+        check(first.file == file.path && abs(first.at - 0.5) < 0.2 && abs(pause - 1) < 0.2 && abs(last.until! - record.seconds) < 0.02 && record.sound?.heard != nil, "music that was paused stays in the performance (\(parts.count) parts, a pause of \(String(format: "%.1f", pause)) s)")
+        session.end()
+        let shape = small, film = root.appendingPathComponent("parts.mp4"), made: [LivePerformance.Part] = [.init(file: root.appendingPathComponent("tones.wav").path, at: 0.5, from: 1, until: 1.5), .init(file: file.path, at: 2.5)]
+        _ = try LiveFilm.write(LivePlayer(settings, material: Blank(), waits: true), renderer: renderer, shape: shape, fps: 30, seconds: 6, sound: made, to: film, stop: { false }, progress: { _ in })
+        let sound = try AVAudioFile(forReading: film), buffer = AVAudioPCMBuffer(pcmFormat: sound.processingFormat, frameCapacity: AVAudioFrameCount(sound.length))!
+        try sound.read(into: buffer)
+        func loud(_ from: Double) -> Float { let rate = sound.processingFormat.sampleRate, a = Int(from * rate); return (a..<a + Int(rate / 5)).reduce(Float(0)) { max($0, abs(buffer.floatChannelData![0][$1])) } }
+        check(loud(0.2) < 0.01 && loud(1) > 0.3 && loud(1.9) < 0.01 && loud(2.8) > 0.3, "a video has every stretch of music and the pause between them")
     }
 
     // MARK: The command
 
     private static func command(_ root: URL, _ photos: URL) throws {
+        check(CommandOutput.sheet([]) == nil, "no stills make no sheet")
         let fm = FileManager.default, home = root.appendingPathComponent("home", isDirectory: true)
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
         let changes = ["create", "unlink", "xattr", "flags", "mode", "times", "owner"].map { "file-write-" + $0 }.joined(separator: " ")
@@ -316,7 +572,7 @@ enum LiveTests {
         let runs = try [["live", "photos", "--render", "out/one.mp4", "--seconds", "3", "--size", "320x180", "--fps", "30", "--seed", "7", "--change", "5", "--cues", "1:next 2:palette", "--sound", "tones.wav"],
                         ["live", "photos", "--render", "out/master.mov", "--seconds", "1", "--size", "180x320", "--fps", "24", "--seed", "7", "--wild", "100", "--motion", "slow"]].map(start)
         let one = answer(runs[0]), master = answer(runs[1])
-        check(one.code == 0 && one.json["status"] as? String == "done" && (one.json["pictures"] as? [String])?.count ?? 0 >= 2 && (one.json["flashesPerSecond"] as? Int) == 0 && (one.json["drawing"] as? [String: Any])?["frames"] as? Int == 90, "live --render makes a video and reports it: \(one.json["error"] ?? "done")")
+        check(one.code == 0 && one.json["status"] as? String == "done" && (one.json["pictures"] as? [String])?.count ?? 0 >= 2 && (one.json["flashesPerSecond"] as? Int) == 0 && one.json["flashingArea"] as? Double == 0 && (one.json["drawing"] as? [String: Any])?["frames"] as? Int == 90, "live --render makes a video and reports it: \(one.json["error"] ?? "done")")
         check(master.code == 0, "and a ProRes master, upright: \(master.json["error"] ?? "done")")
         check(try fm.contentsOfDirectory(atPath: path("out").path).sorted() == ["master.frames.png", "master.mov", "master.performance.json", "one.frames.png", "one.mp4", "one.performance.json"], "each video has its performance and a sheet of frames beside it, and nothing else is left")
         /// The frames, the length of the sound, and the first and last light.
@@ -363,8 +619,36 @@ enum LiveTests {
         }
         check(try files() == before, "and leaves nothing behind")
 
+        // Sound at low rates, which AAC takes only in some combinations.
+        let rates = [8000.0, 11_025, 16_000, 22_050]
+        for rate in rates { try write(tone(300, 0.5, seconds: 1.3, rate: rate), to: path("mono\(Int(rate)).wav"), rate: rate) }
+        for (rate, run) in zip(rates, try rates.map { try start(["live", "photos", "--render", "rates/\(Int($0)).mp4", "--seconds", "4", "--size", "320x180", "--fps", "24", "--sound", "mono\(Int($0)).wav"]) }) {
+            let made = answer(run); check(try made.code == 0 && abs(video("rates/\(Int(rate)).mp4").sound - 4) < 0.1, "one channel at \(Int(rate)) Hz becomes the sound of a video \(made.json["error"] ?? "")")
+        }
+
+        // Something is in the way of a finished video.
+        try fm.createDirectory(at: path("way"), withIntermediateDirectories: true); try fm.createDirectory(at: path("locked"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: path("way/link.mp4").path, withDestinationPath: "/nowhere/at/all.mp4")
+        let link = try answer(start(["live", "photos", "--render", "way/link.mp4", "--seconds", "1", "--size", "320x180"]))
+        check(link.code == 2 && (link.json["error"] as? String)?.contains("link that leads nowhere") == true, "a link that leads nowhere is noticed before the work")
+        let taken = try start(["live", "photos", "--render", "way/taken.mp4", "--seconds", "20", "--size", "640x360", "--fps", "60"]), locked = try start(["live", "photos", "--render", "locked/film.mp4", "--seconds", "20", "--size", "640x360", "--fps", "60"])
+        func begun(_ name: String) -> Bool { ((try? fm.contentsOfDirectory(atPath: path(name).path)) ?? []).contains { $0.hasPrefix(".meld-") } }
+        check(SelfTest.settle({ begun("way") && begun("locked") }, step: 0.02), "two videos begin")
+        try fm.createSymbolicLink(atPath: path("way/taken.mp4").path, withDestinationPath: "/nowhere/at/all.mp4"); chmod(path("locked").path, 0o555)
+        let moved = answer(taken), held = answer(locked); chmod(path("locked").path, 0o755)
+        check(moved.code == 3 && moved.json["file"] as? String == path("way/taken 2.mp4").path && fm.fileExists(atPath: path("way/taken 2.mp4").path) && !begun("way"), "a name that was taken meanwhile gives the video another one: \(((moved.json["problems"] as? [[String: Any]])?.first?["why"] as? String) ?? "\(moved.json)")")
+        let place = held.json["file"] as? String ?? ""
+        check(held.code == 3 && place.contains("/.meld-") && fm.fileExists(atPath: place), "a video that can’t be moved stays where it is, and that is said: \(((held.json["problems"] as? [[String: Any]])?.first?["why"] as? String) ?? "\(held.json)")")
+
+        // Stopped before the first still.
+        let early = try start(["live", "photos", "--render", "early/long.mp4", "--seconds", "14400", "--size", "320x180", "--fps", "30"])
+        check(SelfTest.settle({ ((try? fm.subpathsOfDirectory(atPath: path("early").path)) ?? []).contains { $0.hasSuffix("long.mp4") } }, step: 0.02), "a very long video begins")
+        usleep(700_000); early.0.interrupt()
+        let soon = answer(early), few = try fm.contentsOfDirectory(atPath: path("early").path).sorted()
+        check(soon.code == 3 && soon.json["status"] as? String == "unfinished" && soon.json["contactSheet"] == nil && few == ["long.mp4", "long.performance.json"], "Ctrl-C right after the start answers and leaves no hidden folder (\(few), code \(soon.code))")
+
         // Stopped in the middle.
-        let long = try start(["live", "photos", "--render", "stopped/long.mp4", "--seconds", "600", "--size", "320x180", "--fps", "30"])
+        let long = try start(["live", "photos", "--render", "stopped/long.mp4", "--seconds", "100", "--size", "320x180", "--fps", "30"])
         check(SelfTest.settle({ ((try? fm.contentsOfDirectory(atPath: path("stopped").path)) ?? []).contains { $0.hasPrefix(".meld-") } }, step: 0.05), "a long video begins")
         usleep(1_500_000); long.0.interrupt()
         let stopped = answer(long), left = try fm.contentsOfDirectory(atPath: path("stopped").path).sorted()

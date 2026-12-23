@@ -27,8 +27,10 @@ enum LiveShaders {
         float4 slit;         // cell, reach, waves, squeeze
         float4 slitTurn;     // cos, sin, amount, phase
         float4 mosaic;       // width, length, amount, orbit
-        float4 mosaicTurn;   // cos, sin
+        float4 mosaicTurn;   // cos, sin; softness and winding of a mirror's line
         float4 block;        // size, amount, softness of the colour a block takes, phase
+        float4 blockAt;      // middle and reach of the part they lie in, length over width
+        float4 blockTurn;    // cos, sin
         float4 screen;       // cell, amount, lines, gain
         float4 screenTurn;   // cos, sin
         float4 ink, paper;
@@ -125,7 +127,7 @@ enum LiveShaders {
     }
 
     fragment float4 sheets(Corner in [[stage_in]], constant Look &k [[buffer(0)]], constant Sheet *all [[buffer(1)]],
-                           array<texture2d<float>, 12> photographs [[texture(0)]]) {
+                           array<texture2d<float>, 18> photographs [[texture(0)]]) {
         constexpr sampler smooth(filter::linear, mip_filter::linear, address::mirrored_repeat, max_anisotropy(4));
         float2 p = float2(in.position.x * k.canvas.z, k.canvas.y - in.position.y * k.canvas.z);
         float3 below = float3(0);
@@ -164,25 +166,21 @@ enum LiveShaders {
     static float3 origin(float2 p, constant Look &k) {
         float2 size = k.canvas.xy, centre = k.centre.xy;
         float long_ = 1 / k.canvas.z, soft = 0;
-        // Mirrors come in from the edge and stop near the middle.
-        if (k.fold.x > 0) { float a = size.x * (1 - k.fold.x); if (p.x > a) { p.x = 2 * a - p.x; } }
-        if (k.fold.x < 0) { float a = size.x * -k.fold.x; if (p.x < a) { p.x = 2 * a - p.x; } }
-        if (k.fold.y > 0) { float a = size.y * (1 - k.fold.y); if (p.y > a) { p.y = 2 * a - p.y; } }
-        if (k.fold.y < 0) { float a = size.y * -k.fold.y; if (p.y < a) { p.y = 2 * a - p.y; } }
+        // Mirrors come in from the edge and stop before the middle.
+        float2 line = k.mosaicTurn.w * sin(p.yx * 5.3 + k.wave.zw * 1.7 + float2(0, 2)) * min(1.0, 8 * abs(k.fold.xy)), rounded = k.mosaicTurn.z * min(1.0, 8 * abs(k.fold.xy));
+        if (k.fold.x > 0) { float d = p.x - size.x * (1 - k.fold.x) - line.x; p.x -= d + sqrt(d * d + rounded.x * rounded.x); }
+        if (k.fold.x < 0) { float d = p.x - size.x * -k.fold.x - line.x; p.x -= d - sqrt(d * d + rounded.x * rounded.x); }
+        if (k.fold.y > 0) { float d = p.y - size.y * (1 - k.fold.y) - line.y; p.y -= d + sqrt(d * d + rounded.y * rounded.y); }
+        if (k.fold.y < 0) { float d = p.y - size.y * -k.fold.y - line.y; p.y -= d - sqrt(d * d + rounded.y * rounded.y); }
         if (k.block.y > 0) {
-            float side = k.block.x;
-            float2 cell = floor((p - centre) / side), middle = (cell + 0.5) * side + centre, first = middle;
+            float2 side = k.block.x * float2(k.blockAt.w, 1), t = k.blockTurn.xy, cell = floor(turned(p - centre, t) / side), middle = back((cell + 0.5) * side, t) + centre;
+            float a = spread(k.block.y, field(middle, k.canvas.w + 3));
             if (k.block.z > 0) {
-                // Each block divides into four and closes again in a rhythm of its own, twice over.
-                float open = 1;
-                for (int i = 0; i < 2; i++) {
-                    float own = scatter(int2(cell) + int2(17 * i, 91)), pace = scatter(int2(cell) + int2(53, 29 * i));
-                    open *= smoothstep(0.38, 0.72, 0.5 + 0.5 * sin(k.block.w * (0.6 + 0.8 * pace) + 6.2831853 * own));
-                    side *= 0.5; cell = floor((p - centre) / side);
-                    middle = mix(middle, (cell + 0.5) * side + centre, open);
-                }
+                // They end block by block, and each one opens and closes in a rhythm of its own.
+                float own = scatter(int2(cell) + int2(17, 91)), pace = scatter(int2(cell) + int2(53, 29));
+                a *= 1 - smoothstep(0.7, 1.0, length(middle - k.blockAt.xy) / k.blockAt.z + 0.5 * (own - 0.5));
+                a *= 1 - 0.85 * smoothstep(0.5, 0.9, 0.5 + 0.5 * sin(k.block.w * (0.6 + 0.8 * pace) + 6.2831853 * own));
             }
-            float a = spread(k.block.y, field(first, k.canvas.w + 3));
             p = mix(p, middle, a); soft = max(soft, k.block.x * k.block.z * a);
         }
         if (k.mosaic.z > 0) {
@@ -329,8 +327,8 @@ enum LiveShaders {
     // MARK: Light
 
     struct Lights { float all; float parts[16]; float gain; float gains[16]; float shown[17]; };
-    /// The light in the whole picture and in its sixteen parts may only rise slowly. A flash needs a
-    /// rise, so nothing can strobe, whatever the recipe, the sound or the keys do.
+    /// The light in the whole picture and in its sixteen parts may only rise slowly, whatever the recipe,
+    /// the sound or the keys do.
     kernel void steady(texture2d<float> picture [[texture(0)]], constant Look &k [[buffer(0)]], device Lights &s [[buffer(1)]], uint i [[thread_position_in_grid]]) {
         constexpr sampler smooth(filter::linear, address::clamp_to_edge);
         float raw[16], all = 0;
@@ -354,12 +352,77 @@ enum LiveShaders {
         }
         s.shown[16] = s.all;
     }
-    fragment float4 present(Corner in [[stage_in]], constant Look &k [[buffer(0)]], constant Lights &s [[buffer(1)]], texture2d<float> picture [[texture(0)]]) {
-        constexpr sampler smooth(filter::linear, address::clamp_to_edge);
-        float2 out = in.position.xy / k.screenSize.xy, at = clamp(out * 4 - 0.5, 0.0, 3.0), f = fract(at);
+    static float parts(float2 out, device const Lights &s) {
+        float2 at = clamp(out * 4 - 0.5, 0.0, 3.0), f = fract(at);
         int2 a = int2(at), b = min(a + 1, 3);
-        float part = mix(mix(s.gains[a.y * 4 + a.x], s.gains[a.y * 4 + b.x], f.x), mix(s.gains[b.y * 4 + a.x], s.gains[b.y * 4 + b.x], f.x), f.y);
-        float3 c = picture.sample(smooth, out).rgb * s.gain * part;
+        return s.gain * mix(mix(s.gains[a.y * 4 + a.x], s.gains[a.y * 4 + b.x], f.x), mix(s.gains[b.y * 4 + a.x], s.gains[b.y * 4 + b.x], f.x), f.y);
+    }
+
+    /// One small square: the last turning point of its light and of its red, the way they go, and how long
+    /// the last two rises still count.
+    struct Cell { float light, rising, first, second; float red, redRising, redFirst, redSecond; float full, gain, keep, begun; };
+    /// Every small square may become lighter, or redder, by a step that counts as half a flash only twice in
+    /// a second. After that it stays a little below the step until one of the two is over. This holds where
+    /// more than a tenth of the surroundings do the same. A thin bright line that passes a single
+    /// square isn't a flash, and darkening it would leave a square dot.
+    kernel void calm(texture2d<float> picture [[texture(0)]], texture2d<float, access::write> gains [[texture(1)]], texture2d<float> crowd [[texture(2)]], constant Look &k [[buffer(0)]],
+                     device const Lights &s [[buffer(1)]], device Cell *cells [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+        constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
+        uint2 grid = uint2(gains.get_width(), gains.get_height());
+        device Cell &c = cells[at.y * grid.x + at.x];
+        float2 one = 1 / float2(grid), uv = (float2(at) + 0.5) * one;
+        float lod = max(0.0, log2(float(picture.get_width()) * one.x) - 1);
+        float3 now = float3(0);
+        for (int j = 0; j < 2; j++) { for (int i = 0; i < 2; i++) { now += 0.25 * picture.sample(smooth, uv + (float2(i, j) - 0.5) * 0.5 * one, level(lod)).rgb; } }
+        now *= parts(uv, s);
+        const float step = 0.075, below = 0.065, redStep = 15.0 / 320, redBelow = 13.0 / 320, second = 1.04;
+        float dt = k.finish.w;
+        if (k.finish.z > 100) { gains.write(float4(1), at); return; } // A still.
+        c.first = max(0.0, c.first - dt); c.second = max(0.0, c.second - dt);
+        float2 many = c.begun > 0.5 ? smoothstep(float2(0.1), float2(0.3), crowd.sample(smooth, uv, level(5.0)).rg) : float2(0);
+        c.begun = 1;
+        c.redFirst = max(0.0, c.redFirst - dt); c.redSecond = max(0.0, c.redSecond - dt);
+
+        float l = dot(now, light), most = c.rising < 0.5 && c.second > 0 ? c.light + below : 1e3;
+        // It is let go slowly.
+        float gain = min(min(1.0, c.gain + 1.2 * dt), mix(1.0, min(1.0, most / max(l, 1e-5)), many.x));
+        c.gain = gain; l *= gain; now *= gain;
+        if (c.rising > 0.5) { if (l > c.light) { c.light = l; } else if (c.light - l >= step) { c.rising = 0; c.light = l; } }
+        else if (l < c.light) { c.light = l; } else if (l - c.light >= step) { c.rising = 1; c.light = l; c.second = c.first; c.first = second; }
+
+        float red = max(0.0, now.r - now.g - now.b), full = now.r > 0.76 * (now.r + now.g + now.b) && red > 0 ? 1 : 0;
+        float mostRed = c.redRising < 0.5 && c.redSecond > 0 ? c.red + redBelow : 1e3;
+        // Less red at the same light.
+        float keep = min(min(1.0, c.keep + 1.2 * dt), red > mostRed ? mix(1.0, (mostRed + l) / max(red + l, 1e-5), many.y) : 1.0);
+        c.keep = keep; red = max(0.0, keep * (now.r - now.g - now.b + l) - l);
+        if (c.redRising > 0.5) { if (red > c.red) { c.red = red; c.full = full; } else if (c.red - red >= redStep) { c.redRising = 0; c.red = red; c.full = full; } }
+        else if (red < c.red) { c.red = red; c.full = full; }
+        else if (red - c.red >= redStep) { if (max(full, c.full) > 0.5) { c.redSecond = c.redFirst; c.redFirst = second; } c.redRising = 1; c.red = red; c.full = full; }
+        gains.write(float4(gain, keep, 0, 1), at);
+    }
+    /// Which squares are at their limit, for the next frame.
+    kernel void gather(texture2d<float, access::write> crowd [[texture(0)]], device const Cell *cells [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+        device const Cell &c = cells[at.y * crowd.get_width() + at.x];
+        crowd.write(float4(c.second > 0 ? 1 : 0, c.redSecond > 0 ? 1 : 0, 0, 1), at);
+    }
+    /// Spreads every limit over its neighbours: the lowest around, then an average of those. So each square
+    /// stays within its own limit, and nothing has an edge.
+    kernel void soften(texture2d<float> gains [[texture(0)]], texture2d<float, access::write> soft [[texture(1)]], uint2 at [[thread_position_in_grid]]) {
+        int2 end = int2(gains.get_width(), gains.get_height()) - 1;
+        float2 sum = 0;
+        for (int j = -1; j < 2; j++) { for (int i = -1; i < 2; i++) {
+            float2 least = 1;
+            for (int y = -1; y < 2; y++) { for (int x = -1; x < 2; x++) { least = min(least, gains.read(uint2(clamp(int2(at) + int2(i + x, j + y), int2(0), end))).rg); } }
+            sum += least * float(2 - abs(i)) * float(2 - abs(j)) / 16;
+        } }
+        soft.write(float4(sum, 0, 1), at);
+    }
+    fragment float4 present(Corner in [[stage_in]], constant Look &k [[buffer(0)]], device const Lights &s [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> gains [[texture(1)]]) {
+        constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+        float2 out = in.position.xy / k.screenSize.xy, calm = 0, cell = 0.5 / float2(gains.get_width(), gains.get_height());
+        for (int j = -1; j < 2; j += 2) { for (int i = -1; i < 2; i += 2) { calm += 0.25 * gains.sample(smooth, out + float2(i, j) * cell).rg; } }
+        float3 c = picture.sample(smooth, out).rgb * parts(out, s) * calm.x;
+        c = max(mix(float3(dot(c, light)), c, calm.y), 0.0);
         float noise = scatter(int2(in.position.xy)) - 0.5; // Keeps slow gradients free of bands.
         return float4(max(c + noise * (0.0012 + 0.006 * c), 0.0), 1);
     }

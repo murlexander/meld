@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -8,7 +9,7 @@ import UniformTypeIdentifiers
 final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     /// What is played, as it is written in a performance file.
     struct Program {
-        var settings = LiveSettings(), cues: [LiveCueAt] = [], folder: String?, photographs: [URL] = []
+        var settings = LiveSettings(), cues: [LiveCueAt] = [], starts: [LiveStart] = [], folder: String?, photographs: [URL] = []
         /// Made when a performance is saved, because a recipe card reads its photographs once more.
         var recipes: () throws -> [RecipeCard] = { [] }
     }
@@ -20,20 +21,25 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     private let player: LivePlayer
     private(set) var sound = Sound.off
     private var lastSound = Sound.microphone
-    /// The music. It started this many seconds into the performance.
-    private var music: AVAudioPlayer?, musicStart = 0.0
-    /// The one file that has played from `at` until now without a break, for the performance file.
-    private var tape: (file: URL, at: Double)?
-    private var filesPlayed = 0
+    private var music: AVAudioPlayer?
+    /// Every stretch of music so far, for the performance file. The last one is open while music plays.
+    private(set) var parts: [LivePerformance.Part] = []
+    /// The music of an earlier performance, which is only played along, and the stretch that plays now.
+    private let along: [LivePerformance.Part]
+    private var alongPart = -1
+    /// Where this performance was kept when it ended without being saved.
+    private(set) var kept: URL?
+    private var savedAt = -1.0
     private let awake: NSObjectProtocol
     private var ended = false
     var whenEnded: ((LiveSession) -> Void)?
 
-    /// `heard` is what an earlier performance heard. With `sound` too, the file is only played along.
-    init(_ program: Program, material: (Double) -> LiveMaterial, renderer: LiveRenderer, ratio: Double, sound track: LiveSound.Track? = nil, soundStart: Double = 0, heard: [LiveHearing]? = nil, muted: Bool = false) {
-        self.program = program
+    /// `heard` is what an earlier performance heard, and `parts` the music that is played along with it.
+    /// `sound` is a file that Live plays and listens to from the start.
+    init(_ program: Program, material: (Double) -> LiveMaterial, renderer: LiveRenderer, ratio: Double, sound track: LiveSound.Track? = nil, parts: [LivePerformance.Part] = [], heard: [LiveHearing]? = nil, muted: Bool = false) {
+        self.program = program; along = heard == nil ? [] : parts
         awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Meld is playing Live")
-        player = LivePlayer(program.settings, material: material(ratio), cues: program.cues, input: heard.map { .record($0) } ?? .none, waits: false)
+        player = LivePlayer(program.settings, material: material(ratio), cues: program.cues, starts: program.starts, input: heard.map { .record($0) } ?? .none, waits: false)
         screen = LiveScreen(player: player, renderer: renderer)
         window = LiveWindow(contentRect: CGRect(x: 0, y: 0, width: 1280, height: (1280 / ratio).rounded()), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         super.init()
@@ -49,11 +55,11 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
         screen.stepped = { [weak self] in self?.follow() }
         controls.act = { [weak self] in self?.act($0) }
         controls.changed = { [weak self] shown in self?.showTitle(shown) }
-        if let track {
-            if heard == nil { player.listen(to: .file(track, clock: nil)); self.sound = .file(track.file); lastSound = self.sound }
-            load(track, at: soundStart)
-            if heard == nil { player.listen(to: .file(track, clock: musicClock)) }
-            if muted { player.startMuted(); tape = nil }
+        screen.failed = { [weak self] in self?.controls.say($0) }
+        if let track, heard == nil {
+            sound = .file(track.file); lastSound = sound; load(track.file)
+            player.listen(to: .file(track, clock: musicClock))
+            if muted { player.startMuted() }
         }
         follow()
     }
@@ -75,10 +81,11 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     func end() {
         guard !ended else { return }
         ended = true
-        screen.stop(); stopSound(); controls.act = nil; window.delegate = nil
+        screen.stop(); player.end(); stopSound(); controls.act = nil; window.delegate = nil
         ProcessInfo.processInfo.endActivity(awake)
         NSCursor.setHiddenUntilMouseMoves(false)
         window.close()
+        keep()
         if Self.current === self { Self.current = nil }
         whenEnded?(self)
     }
@@ -123,7 +130,7 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
         switch action {
         case .cue(.sound):
             // The microphone is let go when it isn't used. Music only pauses.
-            if case .file = sound, player.hasFile { player.press(.sound); tape = nil }
+            if case .file = sound, player.hasFile { player.press(.sound) }
             else { listen(to: sound == .off ? lastSound : .off) }
         case .cue(let cue): player.press(cue)
         case .listen(let new): listen(to: new)
@@ -137,22 +144,48 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     private func follow() {
         let show = player.show!
         controls.update(held: show.held, black: show.black, wild: show.wild, sound: sound, listening: player.listening)
-        if let music {
-            let plays = player.playsRecord ? show.time >= musicStart : player.listening
-            if plays != music.isPlaying { if plays { music.play() } else { music.pause() } }
+        if player.playsRecord { playAlong(show.time) }
+        else if let music {
+            if player.listening != music.isPlaying { if player.listening { music.play() } else { music.pause() } }
+            note(show.time, player.listening ? music : nil)
         }
-        if player.hopeless, let problem = player.problem { controls.say(problem.localizedDescription) }
+        if let news = player.takeNews() { controls.say(news) }
     }
+    /// What went wrong with the photographs, for the answer of the command.
+    var complaints: [String] { player.complaints }
 
     // MARK: Sound
 
     private var musicClock: () -> Double { { [weak music] in music?.currentTime ?? 0 } }
-    private func load(_ track: LiveSound.Track, at start: Double) {
-        music = try? AVAudioPlayer(contentsOf: track.file)
-        music?.numberOfLoops = -1; music?.prepareToPlay(); musicStart = start
-        filesPlayed += 1; tape = filesPlayed == 1 ? (track.file, start) : nil
+    private func load(_ file: URL) {
+        music = try? AVAudioPlayer(contentsOf: file)
+        music?.numberOfLoops = -1; music?.volume = Self.silent ? 0 : 1; music?.prepareToPlay()
     }
-    private func stopSound() { player.listen(to: .none); music?.stop(); music = nil; tape = nil; sound = .off }
+    /// Keeps the record of the music true: a stretch ends with a pause, and also when the display was held
+    /// up and the music went on without the picture.
+    private func note(_ time: Double, _ playing: AVAudioPlayer?) {
+        if let last = parts.last, last.until == nil {
+            if let playing, playing.url?.path == last.file, playing.duration > 0 {
+                let apart = abs((last.from + time - last.at).truncatingRemainder(dividingBy: playing.duration) - playing.currentTime)
+                if min(apart, playing.duration - apart) < 0.12 { return }
+            }
+            if time > last.at { parts[parts.count - 1].until = time } else { parts.removeLast() }
+        }
+        if let playing, let file = playing.url { parts.append(.init(file: file.path, at: time, from: playing.currentTime)) }
+    }
+    private func playAlong(_ time: Double) {
+        let now = along.lastIndex { $0.at <= time && time < $0.until ?? .infinity } ?? -1
+        guard now != alongPart else { return }
+        alongPart = now
+        guard now >= 0 else { music?.pause(); return }
+        let part = along[now], file = URL(fileURLWithPath: part.file)
+        if music?.url?.path != file.path { load(file) }
+        if let music, music.duration > 0 { music.currentTime = (part.from + time - part.at).truncatingRemainder(dividingBy: music.duration); music.play() }
+    }
+    private func stopSound() {
+        if music != nil, !player.playsRecord { note(player.show.time, nil) }
+        player.listen(to: .none); music?.stop(); music = nil; sound = .off
+    }
     func listen(to new: Sound) {
         guard new != sound else { return }
         switch new {
@@ -163,6 +196,7 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
                 do {
                     guard allowed else { throw LiveSound.Problem.refused }
                     let microphone = LiveSound.Microphone(); try microphone.start()
+                    microphone.trouble = { [weak self] in self?.controls.say($0) }
                     self.stopSound(); self.player.listen(to: .microphone(microphone)); self.sound = .microphone; self.lastSound = .microphone
                 } catch { self.controls.say(error.localizedDescription) }
                 self.follow()
@@ -170,7 +204,7 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
         case .file(let url):
             do {
                 let track = try LiveSound.Track(url)
-                stopSound(); load(track, at: player.show.time)
+                stopSound(); load(url)
                 player.listen(to: .file(track, clock: musicClock)); sound = new; lastSound = new
             } catch { controls.say(error.localizedDescription) }
         }
@@ -192,19 +226,42 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
         else { record.folder = program.folder; record.photographs = LivePerformance.photographs(program.photographs) }
         // What was heard already says when Live listened.
         record.cues = player.show.log.filter { $0.cue != .sound }
-        if player.heard.contains(where: { $0 != .none }) { record.sound = .init(file: tape?.file.path, at: tape?.at, heard: LivePerformance.pack(player.heard)) }
+        record.starts = player.starts
+        var parts = player.playsRecord ? along.filter { $0.at < record.seconds } : self.parts
+        if let last = parts.last, last.until == nil { parts[parts.count - 1].until = max(record.seconds, last.at + 0.01) }
+        if player.heard.contains(where: { $0 != .none }) { record.sound = .init(heard: LivePerformance.pack(player.heard), parts: parts.isEmpty ? nil : parts) }
         return record
+    }
+    /// Where a performance stays that nobody saved. The last ten are there.
+    static var shelf = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Meld Live", isDirectory: true)
+    /// For tests, which make no sound.
+    static var silent = false
+    /// Ending takes one key, so what was played is kept, unless it was saved a moment ago or hardly began.
+    private func keep() {
+        let time = player.show.time, files = FileManager.default, folder = Self.shelf
+        guard time >= 20, savedAt < 0 || time - savedAt > 10, player.show.index >= 0 else { return }
+        do {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            let new = folder.appendingPathComponent(Self.name(with: "HH.mm.ss"))
+            try record().data().write(to: new, options: .atomic); kept = new
+            // The names sort by date.
+            let all = try files.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("Meld Live ") && $0.hasSuffix(".performance.json") }.sorted()
+            for old in all.dropLast(10) { try? files.removeItem(at: folder.appendingPathComponent(old)) }
+        } catch { LiveScreen.log.error("The performance wasn’t kept: \(error.localizedDescription, privacy: .public)") }
+    }
+    private static func name(with time: String) -> String {
+        let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd " + time
+        return "Meld Live \(day.string(from: Date())).performance.json"
     }
     private func save() {
         let made: LivePerformance
         do { made = try record() } catch { controls.say(error.localizedDescription); return }
-        let panel = NSSavePanel(), day = DateFormatter()
-        day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd HH.mm"
-        panel.nameFieldStringValue = "Meld Live \(day.string(from: Date())).performance.json"
+        let panel = NSSavePanel(), time = player.show.time
+        panel.nameFieldStringValue = Self.name(with: "HH.mm")
         panel.message = "Saves what was played until now. “meld live” plays the file again or makes a video from it."
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            do { try made.data().write(to: url, options: .atomic); self?.controls.say("Saved \(url.lastPathComponent)") }
+            do { try made.data().write(to: url, options: .atomic); self?.savedAt = time; self?.controls.say("Saved \(url.lastPathComponent)") }
             catch { self?.controls.say("The performance wasn’t saved. \(error.localizedDescription)") }
         }
     }
@@ -219,7 +276,13 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     func playLive() {
         guard canPlayLive, LiveSession.current == nil else { return }
         storeActiveTrial()
-        do { try liveSession(display: LiveSession.display).open() }
+        do {
+            let session = try liveSession(display: LiveSession.display)
+            session.whenEnded = { [weak self] session in
+                if let kept = session.kept { self?.result = ExportResult(text: "Live has ended. The performance is kept until ten newer ones have been played.", files: [kept]) }
+            }
+            session.open()
+        }
         catch { self.error = Problem(title: "Live can’t play", message: error.localizedDescription) }
     }
     /// The session, without its window on screen.
@@ -272,6 +335,12 @@ final class LiveScreen: NSView {
     /// The share of the display's pixels that is drawn, each way. It goes down when the Mac is busy.
     private(set) var scale = 1.0
     private var recent: [Double] = [], calmSince = 0
+    static let log = Logger(subsystem: "studio.meld.live", category: "live")
+    /// Told once when nothing could be drawn for two seconds.
+    var failed: ((String) -> Void)?
+    /// Frames in a row that couldn't be drawn, when that began, and when the next one is tried.
+    private(set) var failures = 0
+    private var failingSince = 0.0, again = 0.0, told = false
 
     init(player: LivePlayer, renderer: LiveRenderer) {
         self.player = player; self.renderer = renderer
@@ -308,22 +377,40 @@ final class LiveScreen: NSView {
     var shownSize: (width: Int, height: Int) { (max(128, Int(metal.drawableSize.width)), max(128, Int(metal.drawableSize.height))) }
     private func draw(_ seconds: Double, _ interval: Double) {
         let points = bounds.size, density = window?.backingScaleFactor ?? 2, full = CGSize(width: (points.width * density).rounded(), height: (points.height * density).rounded())
-        guard full.width >= 16, full.height >= 16, free.wait(timeout: .now()) == .success else { return }
+        guard full.width >= 16, full.height >= 16, CACurrentMediaTime() >= again, free.wait(timeout: .now()) == .success else { return }
         if metal.drawableSize != full { metal.drawableSize = full; metal.contentsScale = density }
         guard let drawable = metal.nextDrawable(), let commands = renderer.queue.makeCommandBuffer() else { free.signal(); return }
         // Never more pixels than 4K has: a wall doesn't show them.
         let most = min(scale, 3840 / max(full.width, full.height)), width = max(16, Int(full.width * most) / 2 * 2), height = max(16, Int(full.height * most) / 2 * 2)
         do { try renderer.draw(player.show.frame(width: width, height: height, seconds: seconds), width: width, height: height, into: drawable.texture, with: commands) }
-        catch { free.signal(); return }
+        catch { free.signal(); wentWrong(error); return }
         commands.present(drawable)
         commands.addCompletedHandler { [free, weak self] done in
             free.signal()
+            if done.status == .error {
+                let error = done.error ?? LiveRenderer.Problem.failed("")
+                DispatchQueue.main.async { self?.wentWrong(error) }
+                return
+            }
             let time = (done.gpuEndTime - done.gpuStartTime) * 1000
             DispatchQueue.main.async { self?.measured(time, interval * 1000) }
         }
         commands.commit()
     }
+    /// The graphics card can refuse a frame, for example after sleep or when memory is short. Live lets go of
+    /// what it can make again, waits a little longer each time, and draws fewer pixels.
+    private func wentWrong(_ error: Error) {
+        let now = CACurrentMediaTime()
+        if failures == 0 { failingSince = now; told = false }
+        failures += 1
+        if failures == 1 || failures % 20 == 0 { Self.log.error("A frame couldn’t be drawn (\(self.failures) in a row): \(error.localizedDescription, privacy: .public)") }
+        renderer.recover()
+        again = now + min(1, 0.05 * Double(failures))
+        if failures % 3 == 0 { scale = max(0.5, scale * 0.85); calmSince = frames }
+        if now - failingSince > 2, !told { told = true; failed?("The picture can’t be drawn. \(error.localizedDescription) Live keeps trying.") }
+    }
     private func measured(_ time: Double, _ interval: Double) {
+        if failures > 0 { Self.log.notice("Drawing again after \(self.failures) frames"); failures = 0 }
         frames += 1; drawing.append(time)
         if drawing.count > 72_000 { drawing.removeFirst(36_000) }
         recent.append(time)
@@ -353,7 +440,9 @@ final class LiveControls {
     private(set) var wild = 0.4
     private(set) var sound = LiveSession.Sound.off
     private(set) var listening = false
+    /// It comes and goes by itself, without the bar.
     private(set) var message: String?
+    @ObservationIgnored private var silencing: DispatchWorkItem?
     @ObservationIgnored var act: ((Action) -> Void)?
     @ObservationIgnored var changed: ((Bool) -> Void)?
     @ObservationIgnored var pinned = false { didSet { if oldValue, !pinned { wake() } } }
@@ -377,9 +466,13 @@ final class LiveControls {
     private func hide() {
         // VoiceOver needs the bar to stay.
         guard !pinned, !NSWorkspace.shared.isVoiceOverEnabled else { wake(); return }
-        shown = false; message = nil; changed?(false)
+        shown = false; changed?(false)
     }
-    func say(_ text: String) { guard message != text else { return }; message = text; wake(8) }
+    func say(_ text: String, seconds: Double = 8) {
+        message = text; silencing?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.message = nil }
+        silencing = work; DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
     func update(held: Bool, black: Bool, wild: Double, sound: LiveSession.Sound, listening: Bool) {
         if self.held != held { self.held = held }
         if self.black != black { self.black = black }
@@ -389,14 +482,15 @@ final class LiveControls {
     }
 }
 
-/// The controls at the lower edge. They are there only while the pointer moves.
+/// The controls at the lower edge. They are there only while the pointer moves. A message is there for a
+/// few seconds.
 struct LiveBar: View {
     let controls: LiveControls
     var body: some View {
         VStack(spacing: 10) {
             if let message = controls.message {
                 Text(message).font(.callout).multilineTextAlignment(.center).frame(width: 380).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16).padding(.vertical, 8)
-                    .modifier(LiveGlass(round: 20)).accessibilityIdentifier("live-message")
+                    .modifier(LiveGlass(round: 20)).accessibilityIdentifier("live-message").transition(.opacity)
             }
             HStack(spacing: 4) {
                 button("Next", "forward.end.fill", "→", "live-next") { .cue(.next) }
@@ -415,10 +509,11 @@ struct LiveBar: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6).modifier(LiveGlass())
             .onHover { controls.pinned = $0 }
+            .opacity(controls.shown ? 1 : 0).animation(.easeOut(duration: controls.shown ? 0.15 : 0.5), value: controls.shown)
+            .allowsHitTesting(controls.shown).accessibilityHidden(!controls.shown)
         }
         .padding(.top, 20).padding(.horizontal, 24).padding(.bottom, 28)
-        .opacity(controls.shown ? 1 : 0).animation(.easeOut(duration: controls.shown ? 0.15 : 0.5), value: controls.shown)
-        .allowsHitTesting(controls.shown).accessibilityHidden(!controls.shown)
+        .animation(.easeOut(duration: 0.4), value: controls.message)
         .environment(\.colorScheme, .dark)
     }
     private var gap: some View { Color.clear.frame(width: 10, height: 1) }
@@ -443,17 +538,20 @@ struct LiveBar: View {
     private struct Level: View {
         let value: Double
         var body: some View {
-            Capsule().fill(.primary.opacity(0.22)).frame(width: 64, height: 4)
-                .overlay(alignment: .leading) { Capsule().fill(.primary).frame(width: max(4, 64 * value), height: 4) }
+            Capsule().fill(.white.opacity(0.25)).frame(width: 64, height: 4)
+                .overlay(alignment: .leading) { Capsule().fill(.white).frame(width: max(4, 64 * value), height: 4) }
                 .accessibilityElement().accessibilityLabel("Wildness").accessibilityValue("\(Int((value * 100).rounded())) percent").accessibilityIdentifier("live-level")
         }
     }
 }
 private struct LiveGlass: ViewModifier {
     var round = 100.0
-    @ViewBuilder func body(content: Content) -> some View {
-        // The picture behind can be anything, so the glass is darkened enough for white symbols.
-        if #available(macOS 26.0, *) { content.glassEffect(.regular.tint(.black.opacity(0.35)), in: RoundedRectangle(cornerRadius: round, style: .continuous)) }
-        else { content.background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: round, style: .continuous)) }
+    /// The picture behind can be anything, also pure white, so there is enough black over the glass for
+    /// white symbols and text to be read.
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: round, style: .continuous), dark = content.background(.black.opacity(0.58), in: shape)
+        Group {
+            if #available(macOS 26.0, *) { dark.glassEffect(.regular, in: shape) } else { dark.background(.ultraThickMaterial, in: shape) }
+        }
     }
 }

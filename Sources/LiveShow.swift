@@ -27,11 +27,21 @@ struct LivePicture {
     /// By layer.
     let photographs: [UUID: LivePhotograph]
     let palettes: [[Ink]]
+    /// The numbers of its photographs or of its recipe in the material.
+    var uses: [Int] = [0]
 }
-/// Gives the pictures in their order, for ever. The same index always gives the same picture.
+/// Gives the pictures in their order, for ever.
 protocol LiveMaterial: AnyObject {
-    /// May read photographs, so it can take a while. Called on one queue at a time.
-    func picture(_ index: Int) throws -> LivePicture
+    /// The picture at a place in the order. It may read photographs, so it can take a while. Called on one
+    /// queue at a time. The same place and the same `using` always give the same picture. Without `using`,
+    /// the material takes what it can read.
+    func picture(_ place: Int, using: [Int]?) throws -> LivePicture
+    /// How many places in a row can fail before there is nothing at all to show.
+    var choices: Int { get }
+    /// Whether it may wait for a drive as long as that takes. In a window it may not.
+    var patient: Bool { get set }
+    /// What is missing at the moment, in a sentence.
+    var lost: String? { get }
 }
 
 /// The performance. It moves in steps of 1/120 second and draws nothing: `frame` gives the renderer
@@ -60,6 +70,27 @@ final class LiveShow {
     private var from = LiveLook(), goal = LiveLook()
     /// The number of the picture that is arriving or has arrived.
     private(set) var index = -1
+    /// The steps at which the pictures started, and those of an earlier performance to follow.
+    private(set) var starts: [Int] = []
+    private let given: [Int]
+    /// A picture that is ready but has to wait until there is room for its sheets.
+    private var coming: LivePicture?
+    /// How a picture comes and how long it stays. Two in a row are never alike.
+    enum Tempo: CaseIterable {
+        case long, slow, even, quick
+        /// Its length as a share of the setting, how much of that it takes to arrive, and how fast things
+        /// flow in the meantime.
+        var shape: (lasts: Double, arrives: Double, pace: Double) {
+            switch self {
+            case .long: return (1.75, 0.34, 0.72)
+            case .slow: return (1.2, 0.9, 0.9)
+            case .even: return (0.85, 0.62, 1.1)
+            case .quick: return (0.5, 0.5, 1.5)
+            }
+        }
+    }
+    private(set) var tempo = Tempo.even
+    private var pace = 1.0
     private var passage = 1.0, passageLength = 1.0, hurry = 1.0
     private var started = 0.0, lasts = 0.0
     private var nextWanted = false
@@ -79,11 +110,11 @@ final class LiveShow {
     /// The cues as they took effect.
     private(set) var log: [LiveCueAt] = []
 
-    static let mostSheets = 12
+    static let mostSheets = 18, mostLayers = 6
 
     /// `ready` returns a picture once its photographs are read, or nil while they aren't.
-    init(_ settings: LiveSettings, ready: @escaping (Int) -> LivePicture?) {
-        self.settings = settings; self.ready = ready
+    init(_ settings: LiveSettings, starts: [Int] = [], ready: @escaping (Int) -> LivePicture?) {
+        self.settings = settings; self.ready = ready; given = starts
         wild = settings.wild; wildNow = settings.wild
     }
 
@@ -104,34 +135,42 @@ final class LiveShow {
     private func chance(_ salt: UInt64) -> RecipeRandom { RecipeRandom(seed: settings.seed &* 0x9e37_79b9_7f4a_7c15 ^ salt &* 0xbf58_476d_1ce4_e5b9) }
 
     func step() {
-        let dt = 1 / Double(Self.rate), pace = settings.slow ? 0.35 : 1
+        let dt = 1 / Double(Self.rate)
         wildNow += (wild - wildNow) * dt * 0.8
-        let speed = (0.4 + 1.5 * wildNow) * pace * (1 + sound.presence * (0.9 * sound.swell - 0.45))
+        pace += (tempo.shape.pace - pace) * dt * 0.4
+        let speed = (0.4 + 1.5 * wildNow) * pace * (settings.slow ? 0.35 : 1) * (1 + sound.presence * (0.9 * sound.swell - 0.45))
         flow += speed * dt
         blackness = min(1, max(0, blackness + (black ? dt : -dt) / 2.5))
 
-        // A picture that is asked for while another arrives lets that one finish sooner.
+        // A picture that is asked for while another arrives lets that one finish sooner, and so does one
+        // that has no room yet.
         let covered = passage >= 0.72
-        hurry += ((nextWanted && !covered ? 4 : 1) - hurry) * dt * 4
+        hurry += ((nextWanted && !covered || coming != nil ? 4 : 1) - hurry) * dt * 4
         passage += dt * hurry / passageLength
         advance()
-        if (index < 0 || nextWanted && covered || !held && passage >= 1.02 && time - started >= lasts), let picture = ready(index + 1) {
-            begin(picture, asked: nextWanted)
+        let due = index + 1 < given.count ? tick >= given[index + 1] : index < 0 || nextWanted && covered || !held && passage >= 1.02 && time - started >= lasts
+        if due || coming != nil, let picture = coming ?? ready(index + 1) {
+            // Nothing that can still be seen is taken away to make room.
+            if sheets.count + min(Self.mostLayers, max(1, picture.art.layers.count)) <= Self.mostSheets { coming = nil; begin(picture, asked: nextWanted) } else { coming = picture }
         }
         tick += 1
     }
 
     private func begin(_ picture: LivePicture, asked: Bool) {
-        index += 1
+        index += 1; starts.append(tick)
         var random = chance(UInt64(index) &+ 101)
-        lasts = settings.change * random.value(0.8...1.25) * (1.2 - 0.5 * wild) * (settings.slow ? 1.6 : 1)
+        tempo = random.pick(Tempo.allCases.filter { index == 0 ? $0 == .even : $0 != tempo })
+        let shape = tempo.shape
+        lasts = max(4, settings.change * shape.lasts * random.value(0.88...1.14) * (1.2 - 0.5 * wild)) * (settings.slow ? 1.6 : 1)
         if index == 0 { lasts *= 0.4 }
         started = time; nextWanted = false; hurry = 1
-        // Almost all of the time is on the way. A picture that was asked for comes sooner.
-        passageLength = index == 0 ? 0.5 : asked ? min(7, lasts * 0.9) * (settings.slow ? 1.6 : 1) : min(90, lasts * 0.94)
+        // A picture that was asked for comes sooner.
+        passageLength = index == 0 ? 0.5 : max(settings.slow ? 5 : 3, asked ? min(4.5 + 3.5 * shape.arrives, lasts * 0.9) * (settings.slow ? 1.6 : 1) : min(90, lasts * shape.arrives))
         passage = 0
         palettes = picture.palettes
-        let art = picture.art, target = LiveLook(art)
+        let art = picture.art
+        var target = LiveLook(art)
+        target.stage(&random)
         if index == 0 { look = target; from = target; goal = target }
         else { from = look; goal = target.following(&from) }
         tintFrom = from; tintGoal = goal; tint = 0; tintLength = passageLength * 1.05
@@ -139,13 +178,11 @@ final class LiveShow {
         var visible = art.layers.filter { $0.visible && $0.opacity > 0 && ($0.material != .image || picture.photographs[$0.id] != nil) }
         if visible.isEmpty { visible = [Layer(name: "Plain", material: .noise, opacity: 0)] }
         let darks = random.value(0...1) < 0.5, ground = LiveLook.linear(art.background)
-        for (i, layer) in visible.prefix(6).enumerated() {
+        for (i, layer) in visible.prefix(Self.mostLayers).enumerated() {
             sheets.append(Sheet(layer: layer, photograph: picture.photographs[layer.id], ground: i == 0 ? ground : nil,
                                 delay: i == 0 ? 0 : 0.4 + 0.1 * Double(i - 1), length: i == 0 ? 0.97 : 0.55, seed: random.value(0...40),
                                 darksFirst: i == 0 ? darks : !darks, softness: random.value(0.12...0.24), born: flow, passage: passageLength))
         }
-        // Old sheets are normally gone long before this. The lowest ones are hidden by now.
-        if sheets.count > Self.mostSheets { sheets.removeFirst(sheets.count - Self.mostSheets) }
     }
 
     static func ease(_ t: Double) -> Double { let t = min(1, max(0, t)); return t * t * (3 - 2 * t) }
@@ -198,10 +235,13 @@ final class LiveShow {
 
         l.canvas = .init(f(size.x), f(size.y), f(1 / long), f(Double(settings.seed % 97)))
         // Even a still recipe is a little liquid.
-        let wave = look.wave * (0.6 + w) * (1 + 0.25 * sway(1, 37)) + (0.012 + 0.05 * w) * far + listening * 0.13 * s.mid * (0.5 + w)
+        // The hard edges of strips and cells would sweep to and fro over the same places with every beat, so
+        // the beat pushes them less.
+        let push = listening * (1 - 0.75 * min(1, max(look.slits, look.mosaic)))
+        let wave = look.wave * (0.6 + w) * (1 + 0.25 * sway(1, 37)) + (0.012 + 0.05 * w) * far + push * 0.13 * s.mid * (0.5 + w)
         l.wave = .init(f(wave * 0.35), f(look.wavelength * (1 + 0.05 * sway(2, 71))), f(flow * 0.21), f(-flow * 0.17))
-        let twist = look.twist * (0.72 + 0.7 * w) * (1 + 0.3 * sway(3, 43)) * (1 + 0.45 * listening * (s.low - 0.4)) + 0.22 * w * far * sway(4, 53)
-        let bulge = look.bulge + (0.05 + 0.16 * w) * sway(5, 31) * far + listening * 0.32 * (s.low - 0.3)
+        let twist = look.twist * (0.72 + 0.7 * w) * (1 + 0.3 * sway(3, 43)) * (1 + 0.45 * push * (s.low - 0.4)) + 0.22 * w * far * sway(4, 53)
+        let bulge = look.bulge + (0.05 + 0.16 * w) * sway(5, 31) * far + push * 0.32 * (s.low - 0.3)
         let centre = SIMD2(look.centreX + 0.09 * sway(6, 61), look.centreY + 0.09 * sway(7, 47)) * size
         l.centre = .init(f(centre.x), f(centre.y), f(twist * far), f(min(0.85, max(-0.85, bulge))))
         // The fold wanders, but never past the middle, where the kept side would change.
@@ -210,12 +250,15 @@ final class LiveShow {
 
         let loud = 1 + listening * (0.55 * s.loud - 0.38)
         var a = turn(look.slitAngle + 3 * sway(10, 83))
-        l.slit = .init(f(look.slitCell), f(look.slitReach * (0.7 + 0.75 * w) * (1 + 0.5 * listening * (s.low - 0.35))), f(look.slitWaves * (1 + 0.08 * sway(11, 59))), f(look.slitSqueeze))
-        l.slitTurn = .init(a.0, a.1, f(min(1, look.slits * loud)), f(flow * 0.23))
+        l.slit = .init(f(look.slitCell), f(look.slitReach * (0.8 + 0.4 * w) * (1 + 0.4 * push * (s.low - 0.35))), f(look.slitWaves * (1 + 0.08 * sway(11, 59))), f(look.slitSqueeze))
+        l.slitTurn = .init(a.0, a.1, f(min(1, look.slits * loud)), f(flow * 0.12))
         a = turn(look.mosaicAngle + 6 * sway(12, 97))
         l.mosaic = .init(f(look.mosaicCell), f(look.mosaicCell / max(0.1, look.mosaicSqueeze)), f(min(1, look.mosaic * loud)), f(flow * (0.22 + 0.2 * w)))
-        l.mosaicTurn = .init(a.0, a.1, 0, 0)
-        l.block = .init(f(look.blockSize), f(min(1, look.blocks * loud)), 0.16, f(flow * 0.3))
+        // A mirror's line is soft and winds a little, so it reads as a reflection and not as a fold.
+        l.mosaicTurn = .init(a.0, a.1, 0.045, 0.028)
+        l.block = .init(f(look.blockSize), f(min(1, look.blocks * loud)), 0.7, f(flow * 0.3))
+        l.blockAt = .init(f((look.blockX + 0.05 * sway(15, 101)) * size.x), f((look.blockY + 0.05 * sway(16, 83)) * size.y), f(look.blockReach * (1 + 0.12 * sway(17, 59))), f(look.blockLong))
+        a = turn(look.blockAngle + 3 * sway(18, 113)); l.blockTurn = .init(a.0, a.1, 0, 0)
         a = turn(look.dotAngle + 4 * sway(13, 89))
         l.screen = .init(f(look.dotCell), f(look.dotMix), f(look.dotLines), f(listening * (0.16 * s.high - 0.14 * s.low)))
         l.screenTurn = .init(a.0, a.1, 0, 0)
@@ -230,7 +273,7 @@ final class LiveShow {
         let g = look.stops
         l.stops = (colour(g.0), colour(g.1), colour(g.2), colour(g.3), colour(g.4), colour(g.5), colour(g.6))
 
-        let breath = listening * 0.05 * s.low
+        let breath = push * 0.05 * s.low
         let drawn = sheets.map { sheet -> LiveUniforms.Sheet in
             var layer = sheet.layer
             let age = flow - sheet.born, salt = sheet.seed
@@ -260,15 +303,16 @@ struct LiveFrame {
         let l = LiveLook(art), long = Double(max(width, height)), size = SIMD2(Double(width) / long, Double(height) / long)
         // Core Image takes the slope of Meld's displacement map, not its value, so a wave moves a still by
         // a pixel or two at most. Live gives it the reach it was written for.
-        look.wave = .zero; look.block.z = 0
+        look.wave = .zero; look.block.z = 0; look.blockAt.z = 100; look.blockAt.w = 1; look.blockTurn.x = 1; look.blockTurn.y = 0
+        look.block.x = Float(l.blockSize); look.mosaicTurn.z = 0; look.mosaicTurn.w = 0
         look.centre = .init(Float(l.centreX * size.x), Float(l.centreY * size.y), Float(l.twist), Float(l.bulge))
-        look.slit.y = Float(l.slitReach); look.slit.z = Float(l.slitWaves); look.slitTurn.w = 0; look.mosaic.w = 0; look.canvas.w = 0
+        look.slit.x = Float(l.slitCell); look.slit.w = Float(l.slitSqueeze); look.slit.y = Float(l.slitReach); look.slit.z = Float(l.slitWaves); look.slitTurn.w = 0; look.mosaic.w = 0; look.canvas.w = 0
         func turn(_ degrees: Double) -> (Float, Float) { (Float(cos(degrees * .pi / 180)), Float(sin(degrees * .pi / 180))) }
         var a = turn(l.slitAngle); look.slitTurn.x = a.0; look.slitTurn.y = a.1
         a = turn(l.mosaicAngle); look.mosaicTurn.x = a.0; look.mosaicTurn.y = a.1
         a = turn(l.dotAngle); look.screenTurn.x = a.0; look.screenTurn.y = a.1
         a = turn(l.motionAngle); look.blur.z = a.0; look.blur.w = a.1
-        look.fold.x = Float(l.foldX); look.fold.y = Float(l.foldY); look.tone.x = Float(l.saturation); look.finish.z = 1000
+        look.fold.x = Float(l.foldX); look.fold.y = Float(l.foldY); look.blur.x = Float(l.motionMix); look.zoom.x = Float(l.zoomMix); look.tone.x = Float(l.saturation); look.finish.z = 1000
         for i in sheets.indices { sheets[i].seep.x = 1 }
     }
     init(look: LiveUniforms.Look, sheets: [LiveUniforms.Sheet], photographs: [LivePhotograph?]) { self.look = look; self.sheets = sheets; self.photographs = photographs }
@@ -301,7 +345,7 @@ enum LiveLight {
 enum LiveUniforms {
     struct Look {
         var canvas = SIMD4<Float>(), wave = SIMD4<Float>(), centre = SIMD4<Float>(), fold = SIMD4<Float>()
-        var slit = SIMD4<Float>(), slitTurn = SIMD4<Float>(), mosaic = SIMD4<Float>(), mosaicTurn = SIMD4<Float>(), block = SIMD4<Float>()
+        var slit = SIMD4<Float>(), slitTurn = SIMD4<Float>(), mosaic = SIMD4<Float>(), mosaicTurn = SIMD4<Float>(), block = SIMD4<Float>(), blockAt = SIMD4<Float>(), blockTurn = SIMD4<Float>()
         var screen = SIMD4<Float>(), screenTurn = SIMD4<Float>(), ink = SIMD4<Float>(), paper = SIMD4<Float>()
         var blur = SIMD4<Float>(), zoom = SIMD4<Float>(), map = SIMD4<Float>(), tone = SIMD4<Float>(), finish = SIMD4<Float>()
         var stops = (SIMD4<Float>(), SIMD4<Float>(), SIMD4<Float>(), SIMD4<Float>(), SIMD4<Float>(), SIMD4<Float>(), SIMD4<Float>())

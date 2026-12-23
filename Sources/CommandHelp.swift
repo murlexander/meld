@@ -101,13 +101,17 @@ enum CommandHelp {
           .mp4 is H.264, or HEVC above 4096 pixels. .mov is a ProRes 422 HQ master. Beside the
           video come NAME.performance.json, which `meld live` takes to make the same again in
           any size, and NAME.frames.png with twelve frames: look at that first. The answer has
-          drawing, the milliseconds per frame on the graphics card, and flashesPerSecond, which
-          stays below 3 whatever is played.
+          drawing, the milliseconds per frame on the graphics card; flashesPerSecond, of the
+          whole picture in its worst second; and flashingArea, the largest part of any ten-degree
+          field of view, in percent, that flashed more than three times in a second (WCAG 2.2
+          sets the limit at 25). They are measurements, not a promise of safety. When the video
+          can't get the name you gave, file and problems say where it is.
         meld live <the same> [--seed N] [--change 5-600] [--wild 0-100] [--motion full|slow]
             [--sound <sound file>|microphone|none] [--cues "..."]
           Plays on the screen until it is closed. Keys: right arrow or N for the next picture,
           space to hold, up and down for wilder and calmer, P palette, B black, S sound, F full
-          screen, Command-S to save the performance, Esc to end. macOS asks before the
+          screen, Command-S to save the performance, Esc to end. A performance that wasn't
+          saved is kept, and the answer has its place in performance. macOS asks before the
           microphone is used for the first time. Follows the Reduce Motion setting of the Mac.
         """
     static let answer = """

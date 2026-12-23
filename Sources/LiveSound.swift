@@ -115,7 +115,7 @@ enum LiveSound {
             file = url
             guard let audio = try? AVAudioFile(forReading: url), audio.length > 0, audio.processingFormat.sampleRate > 0 else { throw Problem.unreadable(url.lastPathComponent) }
             seconds = Double(audio.length) / audio.processingFormat.sampleRate
-            count = max(1, Int(seconds * Double(LiveSound.rate)))
+            count = max(1, Int((seconds * Double(LiveSound.rate)).rounded(.up)))
             DispatchQueue.global(qos: .userInitiated).async { self.measure(audio) }
         }
         /// Ends the measuring of a sound that isn't needed any more.
@@ -144,23 +144,32 @@ enum LiveSound {
                 if job.cancelled { return }
             }
         }
-        /// What is heard at a moment, counted in sixtieths of a second. It waits for the measuring.
-        func hearing(_ index: Int) -> LiveHearing {
-            let i = index % count
+        /// What is heard this many seconds after the start, when the file repeats without a gap. Its length
+        /// is hardly ever a whole number of sixtieths, so the place is found in seconds: counting sixtieths
+        /// would fall behind the music a little with every round. It waits for the measuring.
+        func hearing(at moment: Double) -> LiveHearing {
+            let i = min(count - 1, Int(max(0, moment).truncatingRemainder(dividingBy: seconds) * Double(LiveSound.rate) + 1e-6))
             condition.lock(); defer { condition.unlock() }
             while heard.count <= i, !job.cancelled { condition.wait(until: Date().addingTimeInterval(0.1)) }
             return heard.count > i ? heard[i] : .silence
         }
     }
 
-    /// The microphone, or whatever input the Mac uses. macOS asks for permission the first time.
+    /// The microphone, or whatever input the Mac uses. An input can stop without a word, for example when
+    /// an interface is unplugged. Then Live hears silence after half a second, not the last sound for ever,
+    /// and the input is started again every few seconds until it works.
     final class Microphone {
-        private let engine = AVAudioEngine()
-        private let lock = NSLock()
+        static let patience = 0.5
+        private let source: LiveSoundSource, now: () -> Double
+        private let lock = NSLock(), queue = DispatchQueue(label: "Meld.microphone")
         private var recent = [Float](repeating: 0, count: Analyser.window)
         private var analyser: Analyser?
-        private var observer: NSObjectProtocol?
+        /// When samples came last, and when a restart may be tried.
+        private var latest = 0.0, retry = 0.0, wait = 0.0, starting = false, ended = false, silent = false
+        /// Says once that the sound went away. It is called on the main queue.
+        var trouble: ((String) -> Void)?
 
+        init(_ source: LiveSoundSource = LiveSoundInput(), now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) { self.source = source; self.now = now }
         static func ask(_ answer: @escaping (Bool) -> Void) {
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized: answer(true)
@@ -168,33 +177,94 @@ enum LiveSound {
             default: answer(false)
             }
         }
+        /// The first start. If it fails there is nothing to listen to, and the caller says so.
         func start() throws {
-            try listen()
             // Another device was plugged in or chosen.
-            observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-                self?.engine.inputNode.removeTap(onBus: 0); try? self?.listen()
+            source.changed = { [weak self] in
+                guard let self else { return }
+                self.lock.lock(); self.latest = -.infinity; self.retry = 0; self.lock.unlock()
             }
+            try listen()
         }
         private func listen() throws {
-            let input = engine.inputNode, format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw Problem.noInput }
-            lock.lock(); analyser = Analyser(sampleRate: format.sampleRate); lock.unlock()
-            input.installTap(onBus: 0, bufferSize: 512, format: format) { [weak self] buffer, _ in
-                guard let self, let channels = buffer.floatChannelData else { return }
-                let n = min(Int(buffer.frameLength), Analyser.window), first = Int(buffer.frameLength) - n
+            let rate = try source.start { [weak self] samples in
+                guard let self, !samples.isEmpty else { return }
+                let n = min(samples.count, Analyser.window)
                 self.lock.lock(); defer { self.lock.unlock() }
-                self.recent.removeFirst(n)
-                self.recent.append(contentsOf: UnsafeBufferPointer(start: channels[0] + first, count: n))
+                self.recent.removeFirst(n); self.recent.append(contentsOf: samples.suffix(n))
+                self.latest = self.now(); self.wait = 0; self.silent = false
             }
-            engine.prepare(); try engine.start()
+            lock.lock(); defer { lock.unlock() }
+            analyser = Analyser(sampleRate: rate)
+            recent = [Float](repeating: 0, count: Analyser.window); latest = now(); retry = latest + Self.patience
+        }
+        private func again() {
+            queue.async { [weak self] in
+                guard let self else { return }
+                self.lock.lock(); let ended = self.ended; self.lock.unlock()
+                guard !ended else { return }
+                self.source.stop()
+                var why: String?
+                do { try self.listen() } catch { why = error.localizedDescription }
+                self.lock.lock(); defer { self.lock.unlock() }
+                // It is tried after 1, 2, 4 and then every 5 seconds, also when it started and stays silent.
+                self.starting = false; self.wait = min(5, max(1, self.wait * 2)); self.retry = self.now() + self.wait
+                if why != nil { self.latest = -.infinity }
+                if self.ended { self.source.stop(); return }
+                guard !self.silent else { return }
+                self.silent = true
+                let text = "The microphone stopped\(why.map { " (\($0))" } ?? ""). Live keeps trying it."
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                    guard let self else { return }
+                    self.lock.lock(); let still = self.silent && !self.ended; self.lock.unlock()
+                    if still { self.trouble?(text) }
+                }
+            }
         }
         func stop() {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil; engine.inputNode.removeTap(onBus: 0); engine.stop()
+            lock.lock(); ended = true; lock.unlock()
+            queue.async { [source] in source.changed = nil; source.stop() }
         }
         func hearing() -> LiveHearing {
             lock.lock(); defer { lock.unlock() }
+            let time = now()
+            guard time - latest <= Self.patience else {
+                if !starting, !ended, time >= retry { starting = true; again() }
+                return .silence
+            }
             return recent.withUnsafeBufferPointer { analyser?.hear($0) } ?? .silence
         }
+    }
+}
+
+/// Something that delivers samples, so that the microphone can be tested without one.
+protocol LiveSoundSource: AnyObject {
+    /// Calls `deliver` with new samples of one channel from now on. Returns the samples per second.
+    func start(_ deliver: @escaping (UnsafeBufferPointer<Float>) -> Void) throws -> Double
+    func stop()
+    /// Called when the device behind it is another one now, and it has to be started again.
+    var changed: (() -> Void)? { get set }
+}
+/// The input that macOS uses.
+final class LiveSoundInput: LiveSoundSource {
+    var changed: (() -> Void)?
+    private var engine: AVAudioEngine?, observer: NSObjectProtocol?
+    func start(_ deliver: @escaping (UnsafeBufferPointer<Float>) -> Void) throws -> Double {
+        // A new engine every time, because an old one can keep the format of a device that is gone.
+        let engine = AVAudioEngine(), input = engine.inputNode, format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw LiveSound.Problem.noInput }
+        input.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in
+            guard let channels = buffer.floatChannelData else { return }
+            deliver(UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength)))
+        }
+        engine.prepare()
+        do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
+        self.engine = engine
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in self?.changed?() }
+        return format.sampleRate
+    }
+    func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil; engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil
     }
 }

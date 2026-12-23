@@ -121,6 +121,9 @@ enum UISnapshot {
             session.screen.moved?(); play(1); photograph(session.window, "15-live-controls")
             session.act(.cue(.hold)); for _ in 0..<3 { session.act(.cue(.wilder)) }
             session.controls.say(LiveSound.Problem.refused.localizedDescription); play(1); photograph(session.window, "15-live-message")
+            // Over pure white, which is the hardest to read on.
+            let white = NSView(frame: session.screen.bounds); white.wantsLayer = true; white.layer?.backgroundColor = .white; white.autoresizingMask = [.width, .height]
+            session.screen.addSubview(white, positioned: .below, relativeTo: nil); session.controls.wake(); play(1); photograph(session.window, "15-live-white"); white.removeFromSuperview()
             session.window.setContentSize(session.window.contentMinSize); session.controls.wake(); play(1); photograph(session.window, "15-live-minimum")
             session.end()
         }

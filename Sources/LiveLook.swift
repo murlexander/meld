@@ -10,7 +10,8 @@ struct LiveLook {
     // Structures
     var slits = 0.0, slitCell = 0.025, slitAngle = 0.0, slitReach = 0.3, slitWaves = 1.5, slitSqueeze = 0.5
     var mosaic = 0.0, mosaicCell = 0.035, mosaicAngle = 30.0, mosaicSqueeze = 0.6
-    var blocks = 0.0, blockSize = 0.08
+    /// Blocks lie in one part of the picture. A reach of 100 covers everything, as in Meld.
+    var blocks = 0.0, blockSize = 0.08, blockX = 0.5, blockY = 0.5, blockReach = 100.0, blockAngle = 0.0, blockLong = 1.0
     var dots = 0.0, dotMix = 0.8, dotCell = 0.035, dotAngle = 30.0, dotLines = 0.0
     // Colour
     var ink = SIMD3(0.02, 0.03, 0.07), paper = SIMD3(0.8, 0.75, 0.65)
@@ -86,6 +87,22 @@ extension LiveLook {
         }
         stops = (at(0), at(1), at(2), at(3), at(4), at(5), at(6))
     }
+    /// Places what would be too much on a wall. Even blocks over everything look like a broken video, so Live
+    /// lays them as slanted dabs over one part beside the middle. Two mirrors at once make a butterfly, so
+    /// one of them goes, and the other stays near its edge. A mirrored structure looks like a fault, so it has
+    /// none. Strips are broad, like cut paper, because fine ones look like a broken video too. A blur never
+    /// dissolves everything.
+    mutating func stage(_ random: inout RecipeRandom) {
+        let around = random.value(0...2 * .pi), side = random.pick([-1.0, 1.0]), slant = random.value(11...34), long = random.value(2...3.4), reach = random.value(0.2...0.3), size = random.value(0.024...0.042)
+        if blocks > 0 { blockX = 0.5 + 0.3 * cos(around); blockY = 0.5 + 0.3 * sin(around); blockAngle = side * slant; blockLong = long; blockReach = reach; blockSize = min(blockSize, size) }
+        let upright = random.value(0...1) < 0.6, share = random.value(0.18...0.32)
+        if foldX != 0, foldY != 0 { if upright { foldY = 0 } else { foldX = 0 } }
+        foldX = max(-share, min(share, foldX)); foldY = max(-share, min(share, foldY))
+        if max(slits, mosaic, blocks, dots) > 0 { foldX = 0; foldY = 0 }
+        let broad = random.value(0.05...0.09)
+        if slits > 0 { slitCell = max(slitCell, broad); slitWaves = min(slitWaves, 1.3); slitSqueeze = max(slitSqueeze, 0.55) }
+        motionMix = min(0.5, motionMix); zoomMix = min(0.45, zoomMix)
+    }
     mutating func takeColour(from other: LiveLook) { mix(.colour, other, other, 1) }
 
     /// This look as the goal of a change from `old`. A structure that ends keeps its shape while it
@@ -98,14 +115,15 @@ extension LiveLook {
         }
         pass(\.slits, [\.slitCell, \.slitAngle, \.slitReach, \.slitWaves, \.slitSqueeze])
         pass(\.mosaic, [\.mosaicCell, \.mosaicAngle, \.mosaicSqueeze])
-        pass(\.blocks, [\.blockSize])
+        pass(\.blocks, [\.blockSize, \.blockX, \.blockY, \.blockReach, \.blockAngle, \.blockLong])
         pass(\.dots, [\.dotMix, \.dotCell, \.dotAngle, \.dotLines])
         pass(\.motionMix, [\.motionLength, \.motionAngle]); pass(\.zoomMix, [\.zoomLength])
-        pass(\.bandsMix, [\.bands]); pass(\.wave, [\.wavelength])
+        pass(\.bandsMix, [\.bands])
+        // The wavelength always changes slowly, because Live has a little wave even where the recipe has none.
         if new.dots < 0.01 { new.ink = old.ink; new.paper = old.paper } else if old.dots < 0.01 { old.ink = new.ink; old.paper = new.paper }
         if new.mapMix < 0.01 { new.stops = old.stops; new.mapKeeps = old.mapKeeps } else if old.mapMix < 0.01 { old.stops = new.stops; old.mapKeeps = new.mapKeeps }
         // Strips, cells and streaks look the same after half a turn, so they take the short way.
-        for angle in [\LiveLook.slitAngle, \.mosaicAngle, \.dotAngle, \.motionAngle] {
+        for angle in [\LiveLook.slitAngle, \.mosaicAngle, \.blockAngle, \.dotAngle, \.motionAngle] {
             new[keyPath: angle] = old[keyPath: angle] + TrialGenerator.wrap(new[keyPath: angle] - old[keyPath: angle], 90)
         }
         return new

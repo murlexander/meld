@@ -1,9 +1,13 @@
 import AppKit
 import Metal
+import simd
 
 /// `Meld --live-benchmark <folder> [seconds per size]` times Live's frames in several sizes without a window.
 /// `Meld --live-benchmark <folder> --soak <seconds>` plays a long performance at 1080p as fast as it can and
 /// prints the memory it takes along the way.
+/// `Meld --live-benchmark <folder> --flashes <seconds> <first seed> <last seed>` plays the worst that can be
+/// played, at the wildest setting with Next every second, without and with three beats a second, and prints
+/// how much of a field of ten degrees flashes more than three times in a second. See `LiveFlashes`.
 @MainActor
 enum LiveBenchmark {
     static func run() -> Never {
@@ -19,6 +23,9 @@ enum LiveBenchmark {
                 return LivePlayer(settings, material: LiveFolder(photographs, name: folder.path, seed: settings.seed, ratio: shape.ratio, renderer: renderer), input: .record(beat), waits: true)
             }
             if let s = args.firstIndex(of: "--soak"), s + 1 < args.count, let seconds = Double(args[s + 1]) { try soak(seconds, player(LiveSettings(seed: 1, change: 10), .init("1080p")!), renderer) }
+            if let f = args.firstIndex(of: "--flashes"), f + 3 < args.count, let seconds = Double(args[f + 1]), let first = UInt64(args[f + 2]), let last = UInt64(args[f + 3]) {
+                try flashes(photographs, folder.path, renderer, seconds, first...last)
+            }
             let seconds = i + 2 < args.count ? Double(args[i + 2]) ?? 12 : 12
             print("\(renderer.device.name), \(photographs.count) photographs, \(Int(seconds)) s of 60 frames for each line. Milliseconds: graphics card, then the whole frame.")
             for shape in [LiveFilm.Shape("1080p")!, .init("1440p")!, .init(width: 3024, height: 1964), .init("4k")!] {
@@ -62,6 +69,33 @@ enum LiveBenchmark {
         })
         print(String(format: "%d minutes in %.0f s, peak %.0f MB, %@%.0f MB between a quarter of the way and the end", Int(seconds / 60), Date().timeIntervalSince(start), Benchmark.footprint().peak,
                      samples.last!.now >= samples[samples.count / 4].now ? "+" : "", samples.last!.now - samples[samples.count / 4].now))
+        let starts = player.starts, skipped = zip(starts, starts.dropFirst()).filter { $1.place != $0.place + 1 }.count, gaps = zip(starts, starts.dropFirst()).map { Double($1.tick - $0.tick) / 120 }
+        print(String(format: "%d pictures, %d passed over, %d problems, each on for %.0f to %.0f s", starts.count, skipped, player.complaints.count, gaps.min() ?? 0, gaps.max() ?? 0))
+        exit(0)
+    }
+    private static func flashes(_ photographs: [URL], _ name: String, _ renderer: LiveRenderer, _ seconds: Double, _ seeds: ClosedRange<UInt64>) throws -> Never {
+        let shape = LiveFilm.Shape(width: 640, height: 360), fps = 60, kind = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: LiveRenderer.shown, width: shape.width, height: shape.height, mipmapped: false)
+        kind.usage = [.renderTarget, .shaderRead]; kind.storageMode = .private
+        let target = renderer.device.makeTexture(descriptor: kind)!, meters = try [160, 320, 40].map { try LiveMeter(renderer.device, width: shape.width, height: shape.height, across: $0) }
+        let beat = (0..<Int(seconds * 60) + 60).map { LiveHearing(decibels: SIMD4(repeating: $0 % 20 < 6 ? -8 : -50)) }
+        let cues = stride(from: 1.0, to: seconds, by: 1).map { LiveCueAt(at: $0, cue: .next) }
+        print("share of a 10° field over three flashes a second, light/red: a third of the picture | square of a third, half and all of the height | whole picture | the first again in squares half and four times as large")
+        for seed in seeds { for loud in [false, true] {
+            renderer.reset()
+            let settings = LiveSettings(seed: seed, wild: 1)
+            let player = LivePlayer(settings, material: LiveFolder(photographs, name: name, seed: seed, ratio: shape.ratio, renderer: renderer), cues: cues, input: loud ? .record(beat) : .none, waits: true)
+            var counts = meters.map { LiveFlashes(columns: $0.columns, rows: $0.rows, fps: Double(fps)) }
+            for i in 0..<Int(seconds) * fps { try autoreleasepool {
+                player.advance(to: (i + 1) * 2)
+                let commands = renderer.queue.makeCommandBuffer()!
+                try renderer.draw(player.show.frame(width: shape.width, height: shape.height, seconds: 1 / Double(fps)), width: shape.width, height: shape.height, into: target, with: commands)
+                for meter in meters { meter.measure(target, with: commands) }
+                commands.commit(); commands.waitUntilCompleted()
+                for n in meters.indices { counts[n].add(meters[n].values) }
+            } }
+            func text(_ w: LiveFlashes.Worst) -> String { String(format: "%4.1f/%4.1f", w.light * 100, w.red * 100) }
+            print("seed \(seed) \(loud ? "beat " : "quiet")  \(text(counts[0].fields[0])) | \(counts[0].fields.dropFirst().map(text).joined(separator: "  ")) | \(text(counts[0].whole)) | \(text(counts[1].fields[0]))  \(text(counts[2].fields[0]))   \(player.titles.count) pictures")
+        } }
         exit(0)
     }
 }

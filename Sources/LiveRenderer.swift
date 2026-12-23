@@ -19,10 +19,12 @@ final class LiveRenderer {
     let device: MTLDevice
     let queue: MTLCommandQueue
     private var passes: [String: MTLRenderPipelineState] = [:]
-    private let steady: MTLComputePipelineState
+    private let steady: MTLComputePipelineState, calm: MTLComputePipelineState, gather: MTLComputePipelineState, soften: MTLComputePipelineState
     private let empty: MTLTexture
     /// What was shown last, which the next frame may only slowly exceed.
     private(set) var lights: MTLBuffer
+    /// The same for small squares, 320 along the longer side.
+    private var cells: MTLBuffer?, gains: MTLTexture?, soft: MTLTexture?, crowd: MTLTexture?
     private struct Canvas { let flat, bent, coloured, finished, soft, around, aroundAgain: MTLTexture }
     private var canvas: Canvas?
 
@@ -49,6 +51,9 @@ final class LiveRenderer {
             passes[name] = try device.makeRenderPipelineState(descriptor: pass)
         }
         steady = try device.makeComputePipelineState(function: library.makeFunction(name: "steady")!)
+        calm = try device.makeComputePipelineState(function: library.makeFunction(name: "calm")!)
+        gather = try device.makeComputePipelineState(function: library.makeFunction(name: "gather")!)
+        soften = try device.makeComputePipelineState(function: library.makeFunction(name: "soften")!)
         let small = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
         empty = device.makeTexture(descriptor: small)!
     }
@@ -57,12 +62,11 @@ final class LiveRenderer {
     static let shown = MTLPixelFormat.bgra8Unorm_srgb
 
     /// Starts from black again.
-    func reset() { memset(lights.contents(), 0, lights.length) }
-    /// The relative luminance of the last finished frame: sixteen parts and then the whole picture.
-    var shownLight: [Float] {
-        let all = lights.contents().bindMemory(to: Float.self, capacity: 51)
-        return (34..<51).map { all[$0] }
-    }
+    func reset() { memset(lights.contents(), 0, lights.length); cells = nil }
+    /// Lets go of everything that can be made again, after the graphics card failed.
+    func recover() { canvas = nil; reset() }
+    /// For tests: a frame fails instead of being drawn.
+    var failure: (() -> Error?)?
 
     // MARK: Photographs
 
@@ -104,8 +108,24 @@ final class LiveRenderer {
         canvas = new
         return new
     }
+    private func squares(_ w: Int, _ h: Int) throws -> (cells: MTLBuffer, gains: MTLTexture, soft: MTLTexture, crowd: MTLTexture) {
+        let long = Double(max(w, h)), across = min(320, long), columns = max(1, Int((Double(w) * across / long).rounded())), rows = max(1, Int((Double(h) * across / long).rounded()))
+        if let cells, let gains, let soft, let crowd, gains.width == columns, gains.height == rows { return (cells, gains, soft, crowd) }
+        let kind = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: columns, height: rows, mipmapped: false)
+        kind.storageMode = .private; kind.usage = [.shaderRead, .shaderWrite]
+        // Where many squares flash at once, with smaller copies for the share in the surroundings.
+        let wide = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: columns, height: rows, mipmapped: true)
+        wide.storageMode = .private; wide.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        guard let new = device.makeBuffer(length: columns * rows * 48, options: .storageModeShared), let texture = device.makeTexture(descriptor: kind), let even = device.makeTexture(descriptor: kind), let many = device.makeTexture(descriptor: wide) else { throw Problem.failed("There isn’t enough memory.") }
+        // They start with everything let through and nothing counted.
+        let values = new.contents().bindMemory(to: Float.self, capacity: columns * rows * 12)
+        for i in 0..<columns * rows * 12 { values[i] = [9, 10].contains(i % 12) ? 1 : 0 }
+        cells = new; gains = texture; soft = even; crowd = many
+        return (new, texture, even, many)
+    }
     /// `frame` was made for `width` × `height`, and `target` may have another size.
     func draw(_ frame: LiveFrame, width: Int, height: Int, into target: MTLTexture, with commands: MTLCommandBuffer) throws {
+        if let error = failure?() { throw error }
         let canvas = try prepare(width, height), long = Double(max(width, height))
         var look = frame.look, sheets = frame.sheets
         look.screenSize = .init(Float(target.width), Float(target.height), 0, 0)
@@ -140,11 +160,19 @@ final class LiveRenderer {
         }
         draw("finish", into: canvas.finished, [canvas.coloured, canvas.around])
         smaller(canvas.finished)
-        let measure = commands.makeComputeCommandEncoder()!
+        let squares = try squares(width, height), measure = commands.makeComputeCommandEncoder()!
         measure.setComputePipelineState(steady); measure.setTexture(canvas.finished, index: 0)
         measure.setBytes(&look, length: MemoryLayout<LiveUniforms.Look>.stride, index: 0); measure.setBuffer(lights, offset: 0, index: 1)
-        measure.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1)); measure.endEncoding()
-        draw("present", into: target, [canvas.finished]) { [lights] in $0.setFragmentBuffer(lights, offset: 0, index: 1) }
+        measure.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+        measure.setBuffer(squares.cells, offset: 0, index: 2)
+        for (step, textures) in [(calm, [canvas.finished, squares.gains, squares.crowd]), (gather, [squares.crowd]), (soften, [squares.gains, squares.soft])] {
+            measure.setComputePipelineState(step)
+            for (i, texture) in textures.enumerated() { measure.setTexture(texture, index: i) }
+            measure.dispatchThreads(MTLSize(width: squares.gains.width, height: squares.gains.height, depth: 1), threadsPerThreadgroup: MTLSize(width: step.threadExecutionWidth, height: 4, depth: 1))
+        }
+        measure.endEncoding()
+        let shrink = commands.makeBlitCommandEncoder()!; shrink.generateMipmaps(for: squares.crowd); shrink.endEncoding()
+        draw("present", into: target, [canvas.finished, squares.soft]) { [lights] in $0.setFragmentBuffer(lights, offset: 0, index: 1) }
     }
 
     /// Draws one frame and waits for it. Returns the picture as BGRA bytes.
