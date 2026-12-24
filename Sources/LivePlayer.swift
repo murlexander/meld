@@ -36,13 +36,13 @@ final class LivePlayer {
     private(set) var hopeless = false
 
     /// With `waits` the show stops for a picture that isn't ready, so that a video is always the same.
-    /// `starts` are the pictures of an earlier performance and the moments they came.
-    init(_ settings: LiveSettings, material: LiveMaterial, cues: [LiveCueAt] = [], starts: [LiveStart] = [], input: Input = .none, waits: Bool, patience: Double = 5) {
+    /// `starts` are the pictures of an earlier performance and the moments they came, and `played` is its length.
+    init(_ settings: LiveSettings, material: LiveMaterial, cues: [LiveCueAt] = [], starts: [LiveStart] = [], played: Double = 0, input: Input = .none, waits: Bool, patience: Double = 5) {
         self.material = material; self.waits = waits; self.input = input; self.patience = patience; earlier = starts
         waiting = cues.sorted { $0.at < $1.at }
         follower = LiveSound.Follower(slow: settings.slow)
         material.patient = waits
-        show = LiveShow(settings, starts: starts.map(\.tick)) { [unowned self] in self.ready($0) }
+        show = LiveShow(settings, starts: starts.map(\.tick), ended: Int((played * Double(LiveShow.rate)).rounded(.down))) { [unowned self] in self.ready($0) }
         ask(0)
     }
     /// Stops looking for photographs.

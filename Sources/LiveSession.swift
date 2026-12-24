@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     /// What is played, as it is written in a performance file.
     struct Program {
-        var settings = LiveSettings(), cues: [LiveCueAt] = [], starts: [LiveStart] = [], folder: String?, photographs: [URL] = []
+        var settings = LiveSettings(), cues: [LiveCueAt] = [], starts: [LiveStart] = [], played = 0.0, folder: String?, photographs: [URL] = []
         /// Made when a performance is saved, because a recipe card reads its photographs once more.
         var recipes: () throws -> [RecipeCard] = { [] }
     }
@@ -39,7 +39,7 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     init(_ program: Program, material: (Double) -> LiveMaterial, renderer: LiveRenderer, ratio: Double, sound track: LiveSound.Track? = nil, parts: [LivePerformance.Part] = [], heard: [LiveHearing]? = nil, muted: Bool = false) {
         self.program = program; along = heard == nil ? [] : parts
         awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Meld is playing Live")
-        player = LivePlayer(program.settings, material: material(ratio), cues: program.cues, starts: program.starts, input: heard.map { .record($0) } ?? .none, waits: false)
+        player = LivePlayer(program.settings, material: material(ratio), cues: program.cues, starts: program.starts, played: program.played, input: heard.map { .record($0) } ?? .none, waits: false)
         screen = LiveScreen(player: player, renderer: renderer)
         window = LiveWindow(contentRect: CGRect(x: 0, y: 0, width: 1280, height: (1280 / ratio).rounded()), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         super.init()
@@ -367,7 +367,9 @@ final class LiveScreen: NSView {
         step(min(gap, 0.1), interval: link.duration)
     }
     /// Moves on by `seconds` and draws.
-    func step(_ seconds: Double, interval: Double = 1 / 60) {
+    func step(_ seconds: Double, interval: Double = 1 / 60) { autoreleasepool { frame(seconds, interval) } }
+    /// In a pool of its own, or every frame and the photographs in it would wait for the next event.
+    private func frame(_ seconds: Double, _ interval: Double) {
         owed += seconds * Double(LiveShow.rate)
         player.advance(to: player.show.tick + Int(owed)); owed -= owed.rounded(.down)
         stepped?()

@@ -73,6 +73,8 @@ final class LiveShow {
     /// The steps at which the pictures started, and those of an earlier performance to follow.
     private(set) var starts: [Int] = []
     private let given: [Int]
+    /// The step at which that performance ended. Until then only its own pictures come: another one may have been late.
+    private let ended: Int
     /// A picture that is ready but has to wait until there is room for its sheets.
     private var coming: LivePicture?
     /// How a picture comes and how long it stays. Two in a row are never alike.
@@ -113,8 +115,8 @@ final class LiveShow {
     static let mostSheets = 18, mostLayers = 6
 
     /// `ready` returns a picture once its photographs are read, or nil while they aren't.
-    init(_ settings: LiveSettings, starts: [Int] = [], ready: @escaping (Int) -> LivePicture?) {
-        self.settings = settings; self.ready = ready; given = starts
+    init(_ settings: LiveSettings, starts: [Int] = [], ended: Int = 0, ready: @escaping (Int) -> LivePicture?) {
+        self.settings = settings; self.ready = ready; given = starts; self.ended = starts.isEmpty ? 0 : ended
         wild = settings.wild; wildNow = settings.wild
     }
 
@@ -143,12 +145,13 @@ final class LiveShow {
         blackness = min(1, max(0, blackness + (black ? dt : -dt) / 2.5))
 
         // A picture that is asked for while another arrives lets that one finish sooner, and so does one
-        // that has no room yet.
+        // that may have no room yet. This follows from the show alone, so that a video hurries like the window.
         let covered = passage >= 0.72
-        hurry += ((nextWanted && !covered || coming != nil ? 4 : 1) - hurry) * dt * 4
+        let full = sheets.count + Self.mostLayers > Self.mostSheets
+        hurry += ((nextWanted && (!covered || full) ? 4 : 1) - hurry) * dt * 4
         passage += dt * hurry / passageLength
         advance()
-        let due = index + 1 < given.count ? tick >= given[index + 1] : index < 0 || nextWanted && covered || !held && passage >= 1.02 && time - started >= lasts
+        let due = index + 1 < given.count ? tick >= given[index + 1] : tick < ended ? false : index < 0 || nextWanted && covered || !held && passage >= 1.02 && time - started >= lasts
         if due || coming != nil, let picture = coming ?? ready(index + 1) {
             // Nothing that can still be seen is taken away to make room.
             if sheets.count + min(Self.mostLayers, max(1, picture.art.layers.count)) <= Self.mostSheets { coming = nil; begin(picture, asked: nextWanted) } else { coming = picture }

@@ -334,11 +334,26 @@ enum LiveTests {
         let file = urls[0].deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("slow.performance.json")
         try record.data().write(to: file)
         let back = try LivePerformance(contentsOf: file)
-        func film(_ starts: [LiveStart]) -> LivePlayer { let player = LivePlayer(settings, material: folder(urls, settings, renderer), cues: back.cues, starts: starts, waits: true); player.advance(to: 20 * 120); return player }
+        func film(_ starts: [LiveStart]) -> LivePlayer { let player = LivePlayer(settings, material: folder(urls, settings, renderer), cues: back.cues, starts: starts, played: starts.isEmpty ? 0 : back.seconds, waits: true); player.advance(to: 20 * 120); return player }
         func light(_ player: LivePlayer) throws -> [UInt8] { var frame = player.show.frame(width: small.width, height: small.height, seconds: 100); frame.look.finish.z = 1000; renderer.reset(); return try renderer.pixels(frame, width: small.width, height: small.height) }
         let same = film(back.starts ?? []), other = film([])
         let a = try light(window), b = try light(same), apart = Double(a.indices.reduce(0) { $0 + abs(Int(a[$1]) - Int(b[$1])) }) / Double(a.count)
         check(window.starts.count > 2 && same.starts == window.starts && same.titles == window.titles && apart < 0.05 && other.starts != window.starts, "a performance from a slow drive has its pictures at the same moments in a video (\(window.starts.count) pictures, \(String(format: "%.2f", apart)) levels apart)")
+        // A drive that hangs after two pictures: the window waits until its end, and so does the video.
+        final class Stuck: LiveMaterial {
+            let inner: LiveMaterial, gate = DispatchSemaphore(value: 0)
+            init(_ inner: LiveMaterial) { self.inner = inner }
+            var choices: Int { inner.choices }; var lost: String? { inner.lost }
+            var patient: Bool { get { inner.patient } set { inner.patient = newValue } }
+            func picture(_ place: Int, using: [Int]?) throws -> LivePicture { if place > 1 { gate.wait(); gate.signal() }; return try inner.picture(place, using: using) }
+        }
+        let stuck = Stuck(folder(urls, settings, renderer)), waiting = LivePlayer(settings, material: stuck, cues: cues, waits: false)
+        check(SelfTest.settle({ waiting.advance(to: waiting.show.tick + 1); return waiting.starts.count == 2 }, step: 0.01), "two pictures come from a drive that then hangs")
+        waiting.advance(to: 20 * 120)
+        let again = film(waiting.starts)
+        let shown = try light(waiting), filmed = try light(again)
+        check(waiting.starts.count == 2 && again.starts == waiting.starts && zip(shown, filmed).allSatisfy { abs(Int($0) - Int($1)) < 2 }, "and the video waits with them (\(again.starts.count) pictures)")
+        stuck.gate.signal(); waiting.end()
         var old = String(decoding: try record.data(), as: UTF8.self).replacingOccurrences(of: "\"format\" : 2", with: "\"format\" : 1")
         old = old.replacingOccurrences(of: "\"starts\" :", with: "\"unknown\" :"); try old.write(to: file, atomically: true, encoding: .utf8)
         let first = try LivePerformance(contentsOf: file); check(first.format == 1 && first.starts == nil && first.cues == back.cues, "a performance file of the first version still opens")
@@ -375,6 +390,10 @@ enum LiveTests {
             if let last, i > 30 { moves.append(Double(zip(last, now).reduce(Float(0)) { $0 + abs($1.0 - $1.1) } / Float(now.count))) }
             last = now
         }
+        // Pictures that had to wait for room come at the same moments again.
+        let again = LivePlayer(settings, material: LivePictures(entries, seed: 1, ratio: 16 / 9, renderer: renderer), cues: player.show.log, starts: player.starts, played: 30, waits: true)
+        again.advance(to: player.show.tick)
+        check(again.starts == player.starts && again.show.sheets.map(\.progress) == player.show.sheets.map(\.progress), "and play again as they were")
         // A change that is fast grows and ends over several frames. A cut stands out from the frames beside it.
         func cut(_ v: [Double]) -> Double { (1..<v.count - 1).map { v[$0] - max(v[$0 - 1], v[$0 + 1]) }.max()! }
         check(player.show.index > 8 && sheets > 12 && cut(moves) < 0.012 && moves.max()! < 0.12 && cut(bends) < 0.02 && bends.max()! < 0.2, "six layers with Next every half second never cut (\(player.show.index + 1) pictures, \(sheets) sheets, no frame changes by \(String(format: "%.1f", cut(moves) * 100))% more than the ones beside it, the fastest by \(String(format: "%.1f", moves.max()! * 100))%, wavelength by \(String(format: "%.3f", bends.max()!)))")

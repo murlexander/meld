@@ -50,7 +50,7 @@ enum LiveCommand {
         typealias Failure = CommandTool.Failure
         guard !options.paths.isEmpty else { throw Failure.use("live needs a folder of photographs, recipes or a performance.") }
         let files = try options.paths.map(CommandTool.Options.existing)
-        var source = Source(), settings = LiveSettings(), cues: [LiveCueAt] = [], starts: [LiveStart] = []
+        var source = Source(), settings = LiveSettings(), cues: [LiveCueAt] = [], starts: [LiveStart] = [], played = 0.0
         var sound: URL?, heard: [LiveHearing]?, parts: [LivePerformance.Part] = []
         var seconds = 60.0, shape = LiveFilm.Shape(width: 1920, height: 1080), notes: [String] = [], muted = false
         let earlier = files.count == 1 && files[0].lastPathComponent.hasSuffix(".performance.json")
@@ -59,7 +59,7 @@ enum LiveCommand {
             do { performance = try LivePerformance(contentsOf: files[0]) } catch { throw Failure(message: error.localizedDescription) }
             if let missing = performance.missing { throw Failure(message: "This performance needs the same photographs again: \(missing)") }
             settings = performance.settings; cues = performance.cues; seconds = performance.seconds
-            shape = performance.film!; starts = performance.starts ?? []
+            shape = performance.film!; starts = performance.starts ?? []; played = seconds
             source.folder = performance.folder; source.photographs = (performance.photographs ?? []).map { URL(fileURLWithPath: $0.path) }
             source.recipes = try (performance.recipes ?? []).map { try CommandRecipe(card: $0, file: files[0]) }
             source.places = Array(Set(source.photographs.map { $0.deletingLastPathComponent() })) + (performance.folder.map { [URL(fileURLWithPath: $0)] } ?? [])
@@ -116,11 +116,11 @@ enum LiveCommand {
 
         guard let file = render else {
             for name in ["seconds", "fps"] where options[name] != nil { throw Failure.use("--\(name) belongs to --render. In the window Live plays until you end it.") }
-            perform(LiveSession.Program(settings: settings, cues: cues, starts: starts, folder: source.folder, photographs: source.photographs, recipes: { source.recipes.map(\.card) }),
+            perform(LiveSession.Program(settings: settings, cues: cues, starts: starts, played: played, folder: source.folder, photographs: source.photographs, recipes: { source.recipes.map(\.card) }),
                     material: { source.material(settings, ratio: $0, renderer: renderer) }, renderer: renderer, sound: track, parts: parts, heard: heard, muted: muted, microphone: microphone)
         }
         if let track { parts = Self.parts(track.file, cues, muted: muted) }
-        try film(file, source, settings, cues, starts, renderer, track, parts, heard, muted, shape, fps, seconds, notes)
+        try film(file, source, settings, cues, starts, played, renderer, track, parts, heard, muted, shape, fps, seconds, notes)
     }
 
     /// The stretches of a file that a video has when the cues turn the sound off and on. It waits meanwhile.
@@ -162,7 +162,7 @@ enum LiveCommand {
         exit(0)
     }
 
-    private static func film(_ file: URL, _ source: Source, _ settings: LiveSettings, _ cues: [LiveCueAt], _ starts: [LiveStart], _ renderer: LiveRenderer, _ track: LiveSound.Track?, _ parts: [LivePerformance.Part], _ heard: [LiveHearing]?, _ muted: Bool,
+    private static func film(_ file: URL, _ source: Source, _ settings: LiveSettings, _ cues: [LiveCueAt], _ starts: [LiveStart], _ played: Double, _ renderer: LiveRenderer, _ track: LiveSound.Track?, _ parts: [LivePerformance.Part], _ heard: [LiveHearing]?, _ muted: Bool,
                              _ shape: LiveFilm.Shape, _ fps: Int, _ seconds: Double, _ notes: [String]) throws -> Never {
         typealias Failure = CommandTool.Failure
         let files = FileManager.default, name = file.deletingPathExtension().lastPathComponent, folder = file.deletingLastPathComponent()
@@ -176,7 +176,7 @@ enum LiveCommand {
         CommandTool.discard = staging
         defer { try? files.removeItem(at: staging) }
 
-        let player = LivePlayer(settings, material: source.material(settings, ratio: shape.ratio, renderer: renderer), cues: cues, starts: starts, input: heard.map { .record($0) } ?? track.map { .file($0, clock: nil) } ?? .none, waits: true)
+        let player = LivePlayer(settings, material: source.material(settings, ratio: shape.ratio, renderer: renderer), cues: cues, starts: starts, played: played, input: heard.map { .record($0) } ?? track.map { .file($0, clock: nil) } ?? .none, waits: true)
         if muted { player.startMuted() }
         player.show.end = seconds
         CommandTool.say("Rendering \(Int(seconds)) seconds at \(shape.width) × \(shape.height), \(fps) frames a second, seed \(settings.seed).")
