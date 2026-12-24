@@ -131,7 +131,7 @@ Live has a renderer of its own. Core Image needs 11 ms for a picture at 2560 × 
 
 **Window** (`LiveSession.swift`). When the graphics card needs more than 80% of a frame's time, Live draws fewer pixels and enlarges them, down to half the width. It returns after half a minute of quiet. When a frame can't be drawn, it lets go of its textures, tries again and logs the error (subsystem `studio.meld.live`). The window never waits for a photograph.
 
-**Performance files** (`LivePerformance`). They hold the seed, settings, cues, everything that was heard, the step at which each picture started with the photographs it used, and every stretch of music. So a video has its pictures at the moments they had in the window, also when a drive was slow. Files of format 1 have no starts and follow from the seed.
+**Performance files** (`LivePerformance`). They hold the seed, settings, cues, everything that was heard, the step at which each picture started with the photographs it used, and every stretch of music. So a video has its pictures at the moments they had in the window, also when a drive was slow. Until the recorded end only recorded pictures come, because the window may have been waiting for the next one. Whatever makes the show hurry has to follow from the show alone. Files of format 1 have no starts and follow from the seed.
 
 **Video** (`LiveFilm.swift`). `--render` runs the same show frame by frame into H.264, HEVC or ProRes. It writes in a hidden `.meld-` folder beside the target and moves the finished files into place. If a name was taken meanwhile it uses the next free one, and if nothing can be moved the finished video stays in that folder and the answer says where. After a kill, that folder may stay.
 
