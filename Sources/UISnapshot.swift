@@ -113,6 +113,7 @@ enum UISnapshot {
         }
         /// The Live window, with the performance moved on by hand, because nothing refreshes behind the screen.
         func live() {
+            LiveSession.shelf = output.appendingPathComponent("unsaved", isDirectory: true) // Not in the owner's Library.
             guard let session = try? studio.liveSession(display: nil) else { print("Live can’t play here"); return }
             session.window.setFrame(CGRect(x: -30000, y: -30000, width: 1280, height: 720), display: false); session.window.orderBack(nil)
             func play(_ seconds: Double) { for _ in 0..<Int(seconds * 30) { session.screen.step(1 / 30); pump(0.004) } }

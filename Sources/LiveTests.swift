@@ -666,13 +666,17 @@ enum LiveTests {
         let soon = answer(early), few = try fm.contentsOfDirectory(atPath: path("early").path).sorted()
         check(soon.code == 3 && soon.json["status"] as? String == "unfinished" && soon.json["contactSheet"] == nil && few == ["long.mp4", "long.performance.json"], "Ctrl-C right after the start answers and leaves no hidden folder (\(few), code \(soon.code))")
 
-        // Stopped in the middle.
-        let long = try start(["live", "photos", "--render", "stopped/long.mp4", "--seconds", "100", "--size", "320x180", "--fps", "30"])
-        check(SelfTest.settle({ ((try? fm.contentsOfDirectory(atPath: path("stopped").path)) ?? []).contains { $0.hasPrefix(".meld-") } }, step: 0.05), "a long video begins")
-        usleep(1_500_000); long.0.interrupt()
-        let stopped = answer(long), left = try fm.contentsOfDirectory(atPath: path("stopped").path).sorted()
-        let part = stopped.code == 3 ? try video("stopped/long.mp4").frames : 0
-        check(stopped.json["status"] as? String == "unfinished" && part > 5 && left == ["long.frames.png", "long.mp4", "long.performance.json"], "Ctrl-C keeps what is finished (\(part) frames)")
+        // Stopped in the middle, which a busy Mac reaches later. The first still is frame 150 of 3000.
+        var part = 0, left: [String] = [], unfinished = false
+        for (n, wait) in [1.5, 6, 20].enumerated() where part <= 150 {
+            let place = "stopped\(n)", long = try start(["live", "photos", "--render", "\(place)/long.mp4", "--seconds", "100", "--size", "320x180", "--fps", "30"])
+            check(SelfTest.settle({ ((try? fm.contentsOfDirectory(atPath: path(place).path)) ?? []).contains { $0.hasPrefix(".meld-") } }, step: 0.05), "a long video begins")
+            usleep(UInt32(wait * 1_000_000)); long.0.interrupt()
+            let stopped = answer(long); left = try fm.contentsOfDirectory(atPath: path(place).path).sorted()
+            unfinished = stopped.code == 3 && stopped.json["status"] as? String == "unfinished"
+            part = unfinished ? try video("\(place)/long.mp4").frames : 3000
+        }
+        check(unfinished && part > 150 && part < 3000 && left == ["long.frames.png", "long.mp4", "long.performance.json"], "Ctrl-C keeps what is finished (\(part) frames)")
     }
 
     private static func load<T>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
