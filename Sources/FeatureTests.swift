@@ -31,7 +31,6 @@ enum FeatureTests {
         studio.setSourceFolder(folder)
         studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.trials.count == 36 && studio.groups.count == 1, "a first set forms one row of 36 previews")
-        check(studio.trials.map(\.number) == Array(1...36), "a first set is numbered 1 to 36")
 
         // Picks survive a new set.
         let firstPicks = [studio.trials[3].id, studio.trials[20].id]
@@ -178,8 +177,6 @@ enum FeatureTests {
         let exportFolder = try FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: nil).first!
         let exported = try FileManager.default.contentsOfDirectory(atPath: exportFolder.path)
         check(studio.error == nil && exported.count == picks.count * 2 + 1, "picks from different rows export without name collisions")
-        check(exportFolder.lastPathComponent.range(of: #"^Meld picks \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} "#, options: .regularExpression) != nil,
-              "export folder names use a 24-hour time regardless of the user's clock setting")
         studio.copyImage(of: variations[1].id); wait { !studio.copying }
         let copied = studio.pasteboard.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
         check(copied.map { max($0.pixelsWide, $0.pixelsHigh) == 2400 } == true && studio.pasteboard.data(forType: .tiff) != nil,

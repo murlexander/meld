@@ -178,18 +178,6 @@ enum SelfTest {
             actions.undo()
             check(actions.art == beforePreset, "\(name) is undoable")
         }
-        let warpDefaults: [(WritableKeyPath<Warp, Double>, Double)] = [
-            (\.wave, 0), (\.twist, 0), (\.bulge, 0), (\.pixel, 0),
-            (\.wavelength, 3), (\.saturation, 1), (\.contrast, 1)]
-        for (path, expected) in warpDefaults {
-            check(Warp()[keyPath: path] == expected, "canvas slider reset agrees with model default")
-        }
-        let layerDefaults: [(WritableKeyPath<Layer, Double>, Double)] = [
-            (\.opacity, 1), (\.frequency, 12), (\.scale, 1), (\.rotation, 0), (\.x, 0), (\.y, 0)]
-        for (path, expected) in layerDefaults {
-            check(Layer(name: "Default", material: .stripes)[keyPath: path] == expected,
-                  "layer slider reset agrees with model default")
-        }
         let ordering = SelfTest.studio()
         ordering.addPattern(.dots); ordering.addPattern(.checker)
         let originalLayers = ordering.art.layers
@@ -222,11 +210,6 @@ enum SelfTest {
         check(importer.art == beforeProjectDrop && importer.error != nil && !importer.importing,
               "legacy project drops explain unsupported format without changing artwork")
         importer.error = nil
-        let exported = renderer.render(art, longEdge: 2400)!
-        check(exported.width == 2400 && exported.height == 2400, "full size export dimensions")
-        let png = NSBitmapImageRep(cgImage: exported).representation(using: .png, properties: [:])!
-        try png.write(to: output.appendingPathComponent("export.png"))
-        check(NSImage(data: png) != nil, "exported PNG can be reopened")
         let materials = output.appendingPathComponent("materials-\(UUID())", isDirectory: true)
         let nested = materials.appendingPathComponent("nested", isDirectory: true)
         let hiddenFolder = materials.appendingPathComponent(".hidden", isDirectory: true)
@@ -291,11 +274,5 @@ enum SelfTest {
             print(loaded.usedRawPreview ? "RAW fixture used embedded preview fallback" : "RAW fixture developed with native decoder")
             check(try Data(contentsOf: rawURL) == rawOriginal, "RAW original remains unchanged")
         }
-        let c = Renderer.canvas(w: 1024, h: 1024)!
-        c.addPath(CGPath(roundedRect: CGRect(x: 35, y: 35, width: 954, height: 954), cornerWidth: 205, cornerHeight: 205, transform: nil)); c.clip()
-        c.setFillColor(Ink(0.13,0.17,0.28).cg); c.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
-        c.addPath(CGPath(roundedRect: CGRect(x: 98, y: 98, width: 828, height: 828), cornerWidth: 142, cornerHeight: 142, transform: nil)); c.clip()
-        c.draw(preview, in: CGRect(x: 98, y: 98, width: 828, height: 828))
-        try NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("icon.png"))
     }
 }

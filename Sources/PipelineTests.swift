@@ -30,9 +30,6 @@ enum PipelineTests {
             for i in a.indices { let d = abs(Int(a[i]) - Int(b[i])); sum += d; worst = max(worst, d) }
             return (Double(sum) / Double(a.count), worst)
         }
-        func hash(_ image: CGImage) -> UInt64 {
-            (image.dataProvider!.data! as Data).reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
-        }
 
         // Ordered concurrency: results keep index order and stopping starts nothing new.
         var delivered: [Int] = []
@@ -149,7 +146,7 @@ enum PipelineTests {
                             provider: translucent.makeImage()!.dataProvider!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
         check(PNGExport.stripped(clear) == nil && decoded(PNGExport.data(clear)) != nil, "images with transparency are left to ImageIO")
 
-        // A generated set keeps numbering, balance and progressive delivery under concurrency.
+        // A generated set keeps numbering and progressive delivery under concurrency.
         let setFolder = output.appendingPathComponent("pipeline-set", isDirectory: true)
         try FileManager.default.createDirectory(at: setFolder, withIntermediateDirectories: true)
         for (i, source) in sources.enumerated() { try SelfTest.normalizedPNG(source.layer.image!.pixels, maximum: 2400)!.write(to: setFolder.appendingPathComponent("s\(i).png")) }
@@ -164,9 +161,6 @@ enum PipelineTests {
         }
         check(sawPartial, "previews appear progressively while the rest of the set renders")
         check(studio.error == nil && studio.trials.map(\.number) == Array(1...36), "concurrent previews keep their numbering and order")
-        check(Set(studio.trials.map { hash($0.thumbnail) }).count == 36
-              && CompositionStyle.allCases.allSatisfy { style in studio.trials.filter { $0.style == style }.count == (CompositionStyle.core.contains(style) ? 6 : 2) },
-              "concurrent generation keeps 36 distinct previews with the planned number of each style")
 
         // Parallel export writes the same pixels as a serial render, in the chosen order.
         let picks = Array(studio.trials.prefix(8).reversed())

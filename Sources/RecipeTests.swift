@@ -240,8 +240,10 @@ enum RecipeTests {
         let old = root.appendingPathComponent("kept.recipe.json")
         try Data(kept.replacingOccurrences(of: "PATH", with: used.path).replacingOccurrences(of: "HASH", with: SourceHashes.sha256(used)!).replacingOccurrences(of: "BYTES", with: "\(bytes.count)").utf8).write(to: old)
         var expected = Artwork()
-        expected.background = Ink(0.9, 0.8, 0.7); expected.warp.twist = 1.5; expected.warp.bulge = 0.2; expected.effects.symmetry = .vertical
-        expected.layers = [Layer(name: "photo", material: .image, sourcePath: used.path, scale: 1.6, rotation: 12),
+        // The defaults are written out: changing one would change every picture whose card leaves it out.
+        expected.background = Ink(0.9, 0.8, 0.7); expected.effects.symmetry = .vertical
+        expected.warp = Warp(wave: 0, wavelength: 3, twist: 1.5, bulge: 0.2, pixel: 0, saturation: 1, contrast: 1, centerX: 0.5, centerY: 0.5)
+        expected.layers = [Layer(name: "photo", material: .image, sourcePath: used.path, opacity: 1, scale: 1.6, rotation: 12, x: 0, y: 0, frequency: 12),
                            Layer(name: "Rings", material: .rings, opacity: 0.2, blend: .softLight, frequency: 7, ink: Ink(0.1, 0.2, 0.3), paper: Ink(0.9, 0.7, 0.4))]
         check(try sameRecipe(RecipeReader(folder: nil, cancelled: { false }).artwork(RecipeCard(contentsOf: old)), expected),
               "a 0.7 card with settings left out opens with their defaults")

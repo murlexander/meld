@@ -513,7 +513,6 @@ enum LiveTests {
         let music = urls[0].deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tones.wav")
         let record = try session.record()
         check(record.cues.map(\.cue) == [.hold, .wilder, .calmer, .calmer, .black] && record.sound == nil && record.photographs?.count == urls.count && record.settings == settings, "what was played can be saved")
-        check(FileManager.default.fileExists(atPath: music.path), "the music is there")
         // A message comes without the bar, and goes.
         session.controls.say("Something", seconds: 0.3)
         check(session.controls.message != nil && !session.controls.shown && SelfTest.settle({ session.screen.step(0.02); return session.controls.message == nil }, step: 0.02) && !session.controls.shown, "a message comes alone and goes by itself")

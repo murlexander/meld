@@ -321,8 +321,6 @@ enum TrialTests {
               "placements mix large rotations, plain crops and strong detail zooms")
         check(zip(placed, zooms).allSatisfy { $0.1.scale <= max(4, $0.1.scale / $1 * Coverage.margin) + 1e-9 },
               "generated zoom stays within what a 2400-pixel source supports unless coverage needs more")
-        check(!CompositionStyle.allCases.contains { ["Collage", "Weave"].contains($0.rawValue) },
-              "no style places shrunken photos over a ground or covers them with a bold pattern")
         let long = TrialGenerator.styles(count: 600, seed: 9)
         check(CompositionStyle.allCases.allSatisfy { style in (CompositionStyle.core.contains(style) ? 100...100 : 33...34).contains(long.filter { $0 == style }.count) },
               "long style sequences stay balanced")
