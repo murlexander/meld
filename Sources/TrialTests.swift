@@ -284,7 +284,7 @@ enum TrialTests {
             guard let base = art.layers.first, base.material == .image, base.mask == .none,
                   base.opacity == 1, base.blend == .normal else { return false }
             return art.layers.filter { $0.material != .image }.allSatisfy { pattern in
-                pattern.opacity <= TrialGenerator.patternOpacityCap + 1e-9 && pattern.blend != .normal
+                pattern.opacity <= 0.3 + 1e-9 && pattern.blend != .normal
                     && TrialGenerator.patternBlends.contains(pattern.blend) && pattern.material != .stripes
             }
         }
