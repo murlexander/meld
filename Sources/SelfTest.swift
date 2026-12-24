@@ -114,11 +114,7 @@ enum SelfTest {
         studio.addPattern(.dots); let after = studio.art
         studio.undo(); check(studio.art == starting, "undo restores experiment")
         studio.redo(); check(studio.art == after, "redo restores change")
-        studio.newCanvas()
-        check(studio.art.layers.isEmpty, "new canvas starts empty")
-        studio.undo(); check(studio.art == after, "new canvas is undoable within the session")
-        let actions = Studio(restoreSource: false)
-        actions.newCanvas()
+        let actions = Studio(restoreSource: false, starter: false)
         for material in Material.allCases where material != .image {
             actions.addPattern(material)
             check(actions.current?.material == material, "\(material.label) button adds and selects its layer")

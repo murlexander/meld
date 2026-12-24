@@ -336,7 +336,6 @@ struct Artwork: Equatable {
         if restoreSource {
             let size = defaults.double(forKey: "grid.thumbnailSize")
             if Self.thumbnailSizes.contains(size) { thumbnailSize = size }
-            defaults.removeObject(forKey: "source.recursive")
             // Looking up the bookmark, or even the path, could wake a drive or ask for permission.
             if let path = defaults.string(forKey: "source.path") {
                 sourceFolder = URL(fileURLWithPath: path, isDirectory: true)
@@ -605,9 +604,6 @@ struct Artwork: Equatable {
         var next = Artwork(); next.layers = [base, rings]; next.warp.wave = 0.13; next.warp.twist = 0.3
         if record { change("starter-\(UUID())") { $0 = next } } else { art = next; schedule() }
         selected = base.id
-    }
-    func newCanvas() {
-        change("new") { $0 = Artwork() }; selected = nil
     }
     /// Replaces the distortion, and nothing else.
     func preset(_ name: String) {

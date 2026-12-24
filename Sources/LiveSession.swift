@@ -267,7 +267,6 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     }
     var titles: [String] { player.titles }
     var seconds: Double { player.show.time }
-    var seedUsed: UInt64 { program.settings.seed }
 }
 
 @MainActor extension Studio {
