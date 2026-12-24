@@ -10,7 +10,7 @@ enum LargeExportTests {
             print("PASS: \(message)")
         }
         func wait(_ condition: () -> Bool) {
-            check(SelfTest.settle(condition, step: 0.005), "large export workflow settles")
+            if !SelfTest.settle(condition, step: 0.005) { check(false, "large export workflow settles") }
         }
         func rgba(_ image: CGImage, _ w: Int, _ h: Int) -> [UInt8] {
             let context = Renderer.canvas(w: w, h: h)!

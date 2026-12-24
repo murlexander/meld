@@ -73,7 +73,7 @@ enum SelfTest {
             print("PASS: \(message)")
         }
         func waitFor(_ condition: () -> Bool) {
-            check(settle(condition, step: 0.01), "background material operation completes")
+            if !settle(condition, step: 0.01) { check(false, "background material operation completes") }
         }
         func hash(_ cg: CGImage) -> UInt64 {
             let bytes = cg.dataProvider!.data! as Data

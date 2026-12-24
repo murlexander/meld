@@ -21,7 +21,7 @@ enum CommandTests {
             guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) }
             print("PASS: \(message)")
         }
-        func wait(_ condition: () -> Bool) { check(SelfTest.settle(condition, step: 0.005), "command workflow settles") }
+        func wait(_ condition: () -> Bool) { if !SelfTest.settle(condition, step: 0.005) { check(false, "command workflow settles") } }
         func files(_ folder: URL) throws -> [String] { try fm.contentsOfDirectory(atPath: folder.path).sorted() }
         func snapshot(_ folder: URL) throws -> [String] {
             try files(folder).map { name in

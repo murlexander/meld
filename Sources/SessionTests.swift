@@ -9,7 +9,7 @@ enum SessionTests {
             guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) }
             print("PASS: \(message)")
         }
-        func wait(_ condition: () -> Bool) { check(SelfTest.settle(condition, step: 0.005), "session workflow settles") }
+        func wait(_ condition: () -> Bool) { if !SelfTest.settle(condition, step: 0.005) { check(false, "session workflow settles") } }
         let fm = FileManager.default
         func files(_ folder: URL) -> [String] { ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }
         /// Everything saved about a picture, with photographs compared by the file they came from.

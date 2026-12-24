@@ -11,7 +11,7 @@ enum PipelineTests {
             print("PASS: \(message)")
         }
         func wait(_ condition: () -> Bool) {
-            check(SelfTest.settle(condition, step: 0.002), "pipeline operation settles")
+            if !SelfTest.settle(condition, step: 0.002) { check(false, "pipeline operation settles") }
         }
         func footprint() -> Double {
             var info = rusage_info_v4()

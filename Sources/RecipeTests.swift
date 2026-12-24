@@ -10,7 +10,7 @@ enum RecipeTests {
             print("PASS: \(message)")
         }
         func wait(_ condition: () -> Bool) {
-            check(SelfTest.settle(condition, step: 0.005), "recipe workflow settles")
+            if !SelfTest.settle(condition, step: 0.005) { check(false, "recipe workflow settles") }
         }
         func read(_ url: URL) -> CGImage {
             CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(url as CFURL, nil)!, 0, nil)!

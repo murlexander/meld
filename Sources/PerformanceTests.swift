@@ -9,7 +9,7 @@ enum PerformanceTests {
             print("PASS: \(message)")
         }
         func wait(_ condition: () -> Bool) {
-            check(SelfTest.settle(condition, step: 0.005), "performance workflow settles")
+            if !SelfTest.settle(condition, step: 0.005) { check(false, "performance workflow settles") }
         }
         func samePixels(_ a: CGImage, _ b: CGImage) -> Bool {
             guard a.width == b.width, a.height == b.height else { return false }
