@@ -46,7 +46,7 @@ enum LiveTests {
         context.drawLinearGradient(CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: colours as CFArray, locations: nil)!, start: .zero, end: CGPoint(x: w, y: h), options: [])
         let layer = Layer(name: "", material: [Material.stripes, .dots, .rings][i % 3], frequency: Double(5 + i * 2), ink: Ink(0.1, 0.12, 0.2), paper: Ink(0.95, 0.9, 0.8))
         context.setAlpha(0.45); context.draw(Renderer.pattern(layer, w: w, h: h)!, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return Renderer.normalizedPNG(context.makeImage()!, maximum: w)!
+        return SelfTest.normalizedPNG(context.makeImage()!, maximum: w)!
     }
     private static func folder(_ urls: [URL], _ settings: LiveSettings, _ renderer: LiveRenderer) -> LiveFolder { LiveFolder(urls, name: "photos", seed: settings.seed, ratio: small.ratio, renderer: renderer) }
     /// Every frame as linear light, 48 × 27, and what the renderer says it showed.

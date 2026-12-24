@@ -259,13 +259,6 @@ final class Renderer {
     static func canvas(w: Int, h: Int) -> CGContext? {
         CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
-    static func normalizedPNG(_ cg: CGImage, maximum: Int) -> Data? {
-        let f = min(1, Double(maximum) / Double(max(cg.width, cg.height)))
-        guard let ctx = canvas(w: max(1, Int(Double(cg.width) * f)), h: max(1, Int(Double(cg.height) * f))) else { return nil }
-        ctx.interpolationQuality = .high; ctx.draw(cg, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
-        guard let result = ctx.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: result).representation(using: .png, properties: [:])
-    }
     static func pattern(_ l: Layer, w: Int, h: Int) -> CGImage? {
         guard let ctx = canvas(w: w, h: h) else { return nil }
         let r = CGRect(x: 0, y: 0, width: w, height: h)
@@ -355,21 +348,5 @@ final class Renderer {
             CIImage(cgImage: small).clampedToExtent().transformed(by: CGAffineTransform(scaleX: Double(w) / Double(mw), y: Double(h) / Double(mh)))
                 .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
         }
-    }
-    static func starterPNG() -> Data? {
-        guard let c = canvas(w: 1200, h: 1200) else { return nil }
-        c.setFillColor(Ink(0.94, 0.72, 0.38).cg); c.fill(CGRect(x: 0, y: 0, width: 1200, height: 1200))
-        let colours = [Ink(0.07,0.17,0.36), Ink(0.28,0.44,0.65), Ink(0.86,0.29,0.26), Ink(0.93,0.85,0.68), Ink(0.08,0.3,0.31)]
-        c.setFillColor(colours[0].cg)
-        c.move(to: CGPoint(x: 0, y: 180)); c.addCurve(to: CGPoint(x: 1200, y: 740), control1: CGPoint(x: 650, y: -240), control2: CGPoint(x: 300, y: 1150)); c.addLine(to: CGPoint(x: 1200, y: 1200)); c.addLine(to: CGPoint(x: 0, y: 1200)); c.closePath(); c.fillPath()
-        c.setFillColor(colours[1].cg); c.fillEllipse(in: CGRect(x: 130, y: 240, width: 570, height: 830))
-        c.setFillColor(colours[2].cg); c.fillEllipse(in: CGRect(x: 590, y: 520, width: 500, height: 500))
-        c.setFillColor(colours[3].cg); c.fillEllipse(in: CGRect(x: 300, y: 600, width: 330, height: 330))
-        c.setFillColor(colours[4].cg)
-        c.move(to: CGPoint(x: 0,y: 0)); c.addLine(to: CGPoint(x: 1200,y: 0)); c.addLine(to: CGPoint(x: 1200,y: 310)); c.addCurve(to: CGPoint(x: 0,y: 130),control1: CGPoint(x: 750,y: 620),control2: CGPoint(x: 280,y: -100)); c.closePath(); c.fillPath()
-        c.setStrokeColor(Ink(0.97,0.86,0.59).cg); c.setLineWidth(9)
-        for i in 0..<6 { c.move(to: CGPoint(x: 80 + i*24, y: 710)); c.addCurve(to: CGPoint(x: 700 + i*24,y: 1050),control1: CGPoint(x: 400 + i*24,y: 650),control2: CGPoint(x: 400 + i*24,y: 1100)); c.strokePath() }
-        guard let cg = c.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
     }
 }

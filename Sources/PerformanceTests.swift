@@ -30,7 +30,7 @@ enum PerformanceTests {
 
         let folder = output.appendingPathComponent("performance-sources", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let sample = Renderer.starterPNG()!
+        let sample = SelfTest.starterPNG()!
         for i in 0..<12 { try sample.write(to: folder.appendingPathComponent("source-\(i).png")) }
         let loader = MaterialLoader(), renderer = Renderer()
         let url = folder.appendingPathComponent("source-0.png")
@@ -76,7 +76,7 @@ enum PerformanceTests {
         check(abs(thumb.colorAt(x: 10, y: 20)!.alphaComponent - 0.5) < 0.01 && thumb.colorAt(x: 80, y: 20)!.alphaComponent == 0,
               "working previews preserve partial and transparent alpha")
 
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         studio.setSourceFolder(folder)
         studio.makeTrials(); wait { !studio.makingTrials }
         check(studio.error == nil && studio.trials.count == 36, "progressive material preparation completes the full batch")

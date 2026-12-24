@@ -41,7 +41,7 @@ enum RecipeTests {
         for (i, material) in [Material.stripes, .dots, .rings, .checker].enumerated() {
             let layer = Layer(name: material.label, material: material, frequency: Double(5 + i * 3),
                               ink: Ink(0.7 - Double(i) * 0.2, 0.25, 0.2 + Double(i) * 0.2), paper: Ink(0.95, 0.85 - Double(i) * 0.1, 0.6))
-            try Renderer.normalizedPNG(Renderer.pattern(layer, w: 2700, h: 1800 + i * 100)!, maximum: 2700)!
+            try SelfTest.normalizedPNG(Renderer.pattern(layer, w: 2700, h: 1800 + i * 100)!, maximum: 2700)!
                 .write(to: folder.appendingPathComponent("\(material.label).png"))
         }
         let photos = try files(folder), originals = try photos.map { try Data(contentsOf: $0) }
@@ -75,7 +75,7 @@ enum RecipeTests {
 
         // Export, open in another session and export again: an edited preview, a variation and an echo.
         func session() -> Studio {
-            let studio = Studio(restoreSource: false, starter: false); studio.setSourceFolder(folder)
+            let studio = Studio(restoreSource: false); studio.setSourceFolder(folder)
             var seeds = RecipeRandom(seed: 5); studio.nextSeed = { seeds.next() }
             return studio
         }
@@ -217,7 +217,7 @@ enum RecipeTests {
         try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: used, to: aside.appendingPathComponent(used.lastPathComponent))
         refused(root.appendingPathComponent("One picture.recipe.json"), used.lastPathComponent, "a recipe with a missing photograph is refused and names the file")
-        let moved = Studio(restoreSource: false, starter: false)
+        let moved = Studio(restoreSource: false)
         moved.setSourceFolder(root)
         moved.openRecipes([root.appendingPathComponent("One picture.recipe.json")]); wait { !moved.makingTrials }
         check(moved.error == nil && moved.trials.count == 1, "a moved photograph is found by name inside the source folder")

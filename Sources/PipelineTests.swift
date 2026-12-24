@@ -58,7 +58,7 @@ enum PipelineTests {
             if kind == "ok" {
                 let layer = Layer(name: "p", material: [Material.stripes, .checker, .dots, .rings][i % 4], frequency: Double(4 + i),
                                   ink: Ink(0.1 + Double(i) * 0.08, 0.25, 0.4), paper: Ink(0.92, 0.8 - Double(i) * 0.05, 0.5))
-                try Renderer.normalizedPNG(Renderer.pattern(layer, w: 900, h: 600)!, maximum: 900)!.write(to: url)
+                try SelfTest.normalizedPNG(Renderer.pattern(layer, w: 900, h: 600)!, maximum: 900)!.write(to: url)
                 usable.append(url.path)
             } else { try Data("not an image".utf8).write(to: url) }
             candidates.append(url)
@@ -152,9 +152,9 @@ enum PipelineTests {
         // A generated set keeps numbering, balance and progressive delivery under concurrency.
         let setFolder = output.appendingPathComponent("pipeline-set", isDirectory: true)
         try FileManager.default.createDirectory(at: setFolder, withIntermediateDirectories: true)
-        for (i, source) in sources.enumerated() { try Renderer.normalizedPNG(source.layer.image!.pixels, maximum: 2400)!.write(to: setFolder.appendingPathComponent("s\(i).png")) }
+        for (i, source) in sources.enumerated() { try SelfTest.normalizedPNG(source.layer.image!.pixels, maximum: 2400)!.write(to: setFolder.appendingPathComponent("s\(i).png")) }
         for url in candidates where url.pathExtension == "png" { try FileManager.default.copyItem(at: url, to: setFolder.appendingPathComponent(url.lastPathComponent)) }
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         studio.setSourceFolder(setFolder)
         studio.makeTrials()
         var sawPartial = false

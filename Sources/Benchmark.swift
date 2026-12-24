@@ -34,7 +34,7 @@ enum Benchmark {
         var firsts: [TimeInterval] = [], alls: [TimeInterval] = [], exports: [TimeInterval] = [], opens: [TimeInterval] = [], varies: [TimeInterval] = [], large: [TimeInterval] = []
         var single: [TimeInterval] = []
         for run in 1...runs {
-            let studio = Studio(restoreSource: false, starter: false)
+            let studio = Studio(restoreSource: false)
             var seeds = RecipeRandom(seed: UInt64(run))
             studio.nextSeed = { seeds.next() }
             studio.setSourceFolder(folder)
@@ -78,7 +78,7 @@ enum Benchmark {
                   + " · peak after set \(mb(afterSet.peak)), after exports \(mb(afterExport.peak)), after 4800 \(mb(footprint().peak)), now \(mb(footprint().now))")
         }
         // What session recovery writes and reads, in a folder of its own.
-        let recovery = Studio(restoreSource: false, starter: false, session: SessionStore(output.appendingPathComponent("session")))
+        let recovery = Studio(restoreSource: false, session: SessionStore(output.appendingPathComponent("session")))
         var seeds = RecipeRandom(seed: 1)
         recovery.nextSeed = { seeds.next() }
         recovery.setSourceFolder(folder); recovery.makeTrials(); wait { !recovery.makingTrials }
@@ -89,7 +89,7 @@ enum Benchmark {
             func size(_ path: String) -> Double { Double((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0) / 1000 }
             let settings = size(home.appendingPathComponent("Session/session.json").path)
             let thumbnails = ((try? FileManager.default.contentsOfDirectory(atPath: pictures)) ?? []).map { size("\(pictures)/\($0)") }.reduce(0, +)
-            let start = Date(), restored = Studio(restoreSource: false, starter: false, session: SessionStore(home)), loading = Date().timeIntervalSince(start)
+            let start = Date(), restored = Studio(restoreSource: false, session: SessionStore(home)), loading = Date().timeIntervalSince(start)
             restored.toggleFavourite(restored.trials[0].id)
             let saving = Date(); restored.saveNow()
             print(String(format: "session with %@: %.0f KB on disk (settings %.0f KB, thumbnails %.0f KB) · restored in %@ · one change saved in %@",

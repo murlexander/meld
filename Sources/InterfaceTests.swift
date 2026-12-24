@@ -18,9 +18,9 @@ enum InterfaceTests {
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
         for (i, material) in [Material.stripes, .dots, .rings].enumerated() {
             let layer = Layer(name: material.label, material: material, frequency: Double(5 + i * 3), ink: Ink(0.7 - Double(i) * 0.2, 0.25, 0.2 + Double(i) * 0.25))
-            try Renderer.normalizedPNG(Renderer.pattern(layer, w: 600, h: 600)!, maximum: 600)!.write(to: photos.appendingPathComponent("\(material.label).png"))
+            try SelfTest.normalizedPNG(Renderer.pattern(layer, w: 600, h: 600)!, maximum: 600)!.write(to: photos.appendingPathComponent("\(material.label).png"))
         }
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         var seeds = RecipeRandom(seed: 3)
         studio.nextSeed = { seeds.next() }
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.tests.\(UUID().uuidString)"))
@@ -99,7 +99,7 @@ enum InterfaceTests {
         }
         many.picks = Set(many.trials.prefix(5).map(\.id))
         let store = SessionStore(root.appendingPathComponent("home")); store.save(many) { _ in }; store.finish(); store.release()
-        let again = SessionStore(root.appendingPathComponent("home")), restored = Studio(restoreSource: false, starter: false, session: again)
+        let again = SessionStore(root.appendingPathComponent("home")), restored = Studio(restoreSource: false, session: again)
         check(restored.trials.map(\.number) == Array(1...10) + Array(61...260) && restored.trials.filter(\.adjusted).map(\.number) == Array(6...10) && restored.trials[7].art.warp.contrast == 1.33,
               "adjusted previews return after a relaunch, beyond the 200 other previews")
         check(restored.gridSelection == restored.orderedTrials[0].id, "a session saved without a selection opens with its first preview selected")
@@ -183,13 +183,13 @@ enum InterfaceTests {
         let home = root.appendingPathComponent("damaged"), session = home.appendingPathComponent("Session/session.json")
         try FileManager.default.createDirectory(at: session.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{".utf8).write(to: session)
-        let store = SessionStore(home), damaged = Studio(restoreSource: false, starter: false, session: store)
+        let store = SessionStore(home), damaged = Studio(restoreSource: false, session: store)
         let note = damaged.sessionNote
         heard = []; damaged.announce = { heard.append($0) }; damaged.windowOpened(); damaged.windowOpened()
         check(heard == [note], "a problem with the last session is announced once, when the window opens")
         damaged.setSourceFolder(root.appendingPathComponent("photos")); make(damaged); damaged.gridSelection = damaged.orderedTrials[2].id
         check(note != nil && damaged.sessionNote == note && damaged.error == nil, "a problem with the last session stays on screen, without an alert, while work goes on")
-        let second = SessionStore(home), copy = Studio(restoreSource: false, starter: false, session: second)
+        let second = SessionStore(home), copy = Studio(restoreSource: false, session: second)
         copy.setSourceFolder(root.appendingPathComponent("photos")); make(copy)
         check(copy.sessionProblem != nil && copy.sessionNote == nil, "a session that isn't saved says so for as long as that is true")
         damaged.startFresh(); heard = []

@@ -62,7 +62,7 @@ enum CommandTests {
             let material = [Material.stripes, .dots, .rings, .checker][i % 4]
             let layer = Layer(name: material.label, material: material, frequency: Double(4 + i * 2),
                               ink: Ink(0.8 - Double(i) * 0.1, 0.25, 0.1 + Double(i) * 0.1), paper: Ink(0.95, 0.9 - Double(i) * 0.07, 0.6))
-            try Renderer.normalizedPNG(Renderer.pattern(layer, w: 1300, h: 900 + i * 40)!, maximum: 1300)!.write(to: photos.appendingPathComponent("Photo \(i).png"))
+            try SelfTest.normalizedPNG(Renderer.pattern(layer, w: 1300, h: 900 + i * 40)!, maximum: 1300)!.write(to: photos.appendingPathComponent("Photo \(i).png"))
         }
         // An owner who has a session and has chosen other settings.
         try Data("{\"format\":1}".utf8).write(to: support.appendingPathComponent("session.json"))
@@ -116,7 +116,7 @@ enum CommandTests {
         check(pictures.allSatisfy { alike(picture(path("set/\($0)")), picture(path("again/\($0)"))) } && !alike(picture(path("set/\(pictures[0])")), picture(path("set/\(pictures[1])"))),
               "the same seed gives pictures that look the same")
         func session(_ seed: UInt64) -> Studio {
-            let studio = Studio(restoreSource: false, starter: false); studio.nextSeed = { seed }
+            let studio = Studio(restoreSource: false); studio.nextSeed = { seed }
             return studio
         }
         let app = session(7); app.batchAspect = "Portrait"

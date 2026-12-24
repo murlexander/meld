@@ -21,7 +21,7 @@ enum UISnapshot {
             let deadline = Date().addingTimeInterval(120)
             while !condition() && Date() < deadline { pump(0.01) }
         }
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         // Fixed seeds, so captures from different builds show the same previews.
         var seeds = RecipeRandom(seed: 1)
         studio.nextSeed = { seeds.next() }
@@ -69,7 +69,7 @@ enum UISnapshot {
         func sessions() {
             let home = output.appendingPathComponent("session-\(UUID().uuidString.prefix(6))", isDirectory: true), file = home.appendingPathComponent("Session/session.json")
             func open() -> (Studio, SessionStore) {
-                let store = SessionStore(home), studio = Studio(restoreSource: false, starter: false, session: store)
+                let store = SessionStore(home), studio = Studio(restoreSource: false, session: store)
                 let host = NSHostingView(rootView: StudioView(studio: studio))
                 host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = [.minSize]
                 window.toolbar = nil // A new launch has no toolbar left from the last one.

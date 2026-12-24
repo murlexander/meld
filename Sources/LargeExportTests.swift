@@ -57,7 +57,7 @@ enum LargeExportTests {
         let fine = root.appendingPathComponent("fine.png")
         try photo(1, spacing: 5, fine)
         let photos = try files(folder), originals = try photos.mapValues { try Data(contentsOf: $0) }
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         var seeds = RecipeRandom(seed: 11); studio.nextSeed = { seeds.next() }
         studio.setSourceFolder(folder)
         studio.makeTrials(); wait { !studio.makingTrials }
@@ -156,7 +156,7 @@ enum LargeExportTests {
         for (name, url) in photos { try originals[name]!.write(to: url) }
 
         // Memory stays level over several large exports, and stopping leaves only finished files.
-        let fresh = Studio(restoreSource: false, starter: false)
+        let fresh = Studio(restoreSource: false)
         fresh.nextSeed = { seeds.next() }; fresh.setSourceFolder(folder)
         fresh.makeTrials(); wait { !fresh.makingTrials }
         var footprints: [Double] = []

@@ -31,19 +31,19 @@ enum SessionTests {
             let material = [Material.stripes, .dots, .rings, .checker][i % 4]
             let layer = Layer(name: material.label, material: material, frequency: Double(4 + i * 2),
                               ink: Ink(0.8 - Double(i) * 0.08, 0.25, 0.1 + Double(i) * 0.08), paper: Ink(0.95, 0.9 - Double(i) * 0.05, 0.6))
-            try Renderer.normalizedPNG(Renderer.pattern(layer, w: 1300, h: 900 + i * 40)!, maximum: 1300)!.write(to: photos.appendingPathComponent("Photo \(i).png"))
+            try SelfTest.normalizedPNG(Renderer.pattern(layer, w: 1300, h: 900 + i * 40)!, maximum: 1300)!.write(to: photos.appendingPathComponent("Photo \(i).png"))
         }
         let home = root.appendingPathComponent("home", isDirectory: true), saved = home.appendingPathComponent("Session/session.json")
         let thumbnails = home.appendingPathComponent("Session/Thumbnails")
         func open(_ folder: URL? = nil, seed: UInt64 = 5) -> (studio: Studio, store: SessionStore) {
-            let store = SessionStore(folder ?? home), studio = Studio(restoreSource: false, starter: false, session: store)
+            let store = SessionStore(folder ?? home), studio = Studio(restoreSource: false, session: store)
             var seeds = RecipeRandom(seed: seed)
             studio.nextSeed = { seeds.next() }
             return (studio, store)
         }
 
         // Nothing saved.
-        let first = open(), untouched = Studio(restoreSource: false, starter: false)
+        let first = open(), untouched = Studio(restoreSource: false)
         check(first.studio.stage == .material && first.studio.trials.isEmpty && first.studio.error == nil && first.studio.trialMessage == untouched.trialMessage
               && first.studio.sessionProblem == nil && !first.studio.canBringBack && !first.studio.canStartFresh && !fm.fileExists(atPath: saved.path),
               "a launch with nothing saved starts at source selection, as before")
@@ -220,7 +220,7 @@ enum SessionTests {
         let fm = FileManager.default, folder = root.appendingPathComponent("many", isDirectory: true), output = root.appendingPathComponent("export-many", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true); try fm.createDirectory(at: output, withIntermediateDirectories: true)
         let picture = Renderer.pattern(Layer(name: "Many", material: .stripes, frequency: 9), w: 2400, h: 1800)!
-        let png = Renderer.normalizedPNG(picture, maximum: 2400)!
+        let png = SelfTest.normalizedPNG(picture, maximum: 2400)!
         let picks = try (1...60).map { n -> Trial in
             let url = folder.appendingPathComponent("\(n).png"); try png.write(to: url)
             guard let stamp = SourceOrigin.Stamp(url) else { throw CocoaError(.fileReadUnknown) }
@@ -449,7 +449,7 @@ enum SessionTests {
         studio.bringBackSession(); studio.toggleFavourite(studio.trials[0].id); studio.saveNow()
         check(try studio.trials.count == 6 && fm.contentsOfDirectory(atPath: thumbnails.path).count == 6, "unused thumbnails are removed")
         // Start Fresh twice, with an adjusted preview that isn't picked.
-        let elsewhere = root.appendingPathComponent("adjusted only"), store2 = SessionStore(elsewhere), adjusted = Studio(restoreSource: false, starter: false, session: store2)
+        let elsewhere = root.appendingPathComponent("adjusted only"), store2 = SessionStore(elsewhere), adjusted = Studio(restoreSource: false, session: store2)
         for round in 1...2 {
             adjusted.setSourceFolder(photos); adjusted.makeTrials(count: 6); wait { !adjusted.makingTrials }
             if round == 1 { adjusted.openTrial(adjusted.trials[0].id); adjusted.change("contrast") { $0.warp.contrast = 1.4 } }
@@ -571,7 +571,7 @@ enum SessionChild {
         let i = CommandLine.arguments.firstIndex(of: "--session-child")!, arguments = Array(CommandLine.arguments[(i + 1)...])
         func wait(_ condition: () -> Bool) { while !condition() { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) } }
         func session(_ photos: String) -> (Studio, SessionStore) {
-            let store = SessionStore(URL(fileURLWithPath: arguments[1])), studio = Studio(restoreSource: false, starter: false, session: store)
+            let store = SessionStore(URL(fileURLWithPath: arguments[1])), studio = Studio(restoreSource: false, session: store)
             studio.setSourceFolder(URL(fileURLWithPath: photos))
             return (studio, store)
         }
@@ -579,7 +579,7 @@ enum SessionChild {
         switch arguments[0] {
         case "launch":
             let start = Date()
-            let studio = Studio(restoreSource: true, starter: false, defaults: UserDefaults(suiteName: arguments[2])!, session: SessionStore(URL(fileURLWithPath: arguments[1])))
+            let studio = Studio(restoreSource: true, defaults: UserDefaults(suiteName: arguments[2])!, session: SessionStore(URL(fileURLWithPath: arguments[1])))
             let ms = Date().timeIntervalSince(start) * 1000
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             print("\(describe(studio)), source \(studio.sourceFolder?.lastPathComponent ?? "none"), \(Int(ms)) ms")
@@ -597,7 +597,7 @@ enum SessionChild {
                 if n == 0 { print("saved"); store.step = { if $0 == arguments[3] { kill(getpid(), SIGKILL) } } }
             }
         case "fresh", "swap":
-            let store = SessionStore(URL(fileURLWithPath: arguments[1])), studio = Studio(restoreSource: false, starter: false, session: store)
+            let store = SessionStore(URL(fileURLWithPath: arguments[1])), studio = Studio(restoreSource: false, session: store)
             studio.toggleFavourite(studio.trials[0].id)
             store.step = { if $0 == arguments[2] { kill(getpid(), SIGKILL) } }
             if arguments[0] == "fresh" { studio.startFresh() } else { studio.bringBackSession() }

@@ -17,17 +17,17 @@ enum TrialTests {
         let folder = output.appendingPathComponent("trial-sources", isDirectory: true)
         let nested = folder.appendingPathComponent("textures", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
-        try Renderer.starterPNG()!.write(to: folder.appendingPathComponent("colour-study.png"))
+        try SelfTest.starterPNG()!.write(to: folder.appendingPathComponent("colour-study.png"))
         for (i, material) in [Material.stripes, .checker, .dots, .rings].enumerated() {
             let layer = Layer(name: material.label, material: material, frequency: Double(4+i*2),
                 ink: Ink(0.13+Double(i)*0.18, 0.2, 0.38), paper: Ink(0.94, 0.75-Double(i)*0.12, 0.45+Double(i)*0.14))
             let image = Renderer.pattern(layer, w: 700, h: 500)!
-            try Renderer.normalizedPNG(image, maximum: 700)!.write(to: nested.appendingPathComponent("\(material.label).png"))
+            try SelfTest.normalizedPNG(image, maximum: 700)!.write(to: nested.appendingPathComponent("\(material.label).png"))
         }
         try Data("corrupt raw".utf8).write(to: folder.appendingPathComponent("broken.NEF"))
         let urls = try MaterialLoader.scan(folder).urls
         let originals = try urls.map { ($0, try Data(contentsOf: $0)) }
-        let studio = Studio(restoreSource: false)
+        let studio = SelfTest.studio()
         studio.batchAspect = "Portrait"
         studio.setSourceFolder(folder)
         let art = studio.art, selection = studio.selected, revision = studio.revision
@@ -77,7 +77,7 @@ enum TrialTests {
             zip(pixel(smallNoise, u, v), pixel(largeNoise, u, v)).allSatisfy { abs(Int($0)-Int($1)) <= 1 }
         }, "noise texture keeps the same cells between previews and full-size exports")
         check(studio.stage == .previews && studio.activeTrialID == nil, "generation opens the preview workspace")
-        let fresh = Studio(restoreSource: false, starter: false)
+        let fresh = Studio(restoreSource: false)
         check(fresh.stage == .material && fresh.art.layers.isEmpty && fresh.preview == nil,
               "a session starts at source selection without a sample or manual canvas")
         let chosen = studio.trials.first { $0.style == .flow }!
@@ -199,7 +199,7 @@ enum TrialTests {
             let data = try Data(contentsOf: URL(fileURLWithPath: rawPath))
             let rawURL = rawFolder.appendingPathComponent("material.NEF")
             try data.write(to: rawURL)
-            let rawStudio = Studio(restoreSource: false)
+            let rawStudio = SelfTest.studio()
             rawStudio.setSourceFolder(rawFolder)
             rawStudio.makeTrials(); wait { !rawStudio.makingTrials }
             check(rawStudio.error == nil && rawStudio.trials.count == 36, "a single real RAW produces 36 previews")

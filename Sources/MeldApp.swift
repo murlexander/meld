@@ -27,7 +27,7 @@ private typealias AppState<Value> = SwiftUI.State<Value>
         if CommandLine.arguments.contains("--ui-benchmark") { UIBenchmark.run() }
         let isolated = CommandLine.arguments.contains("--ui-test")
         if !isolated { CommandTool.refuseUnknownOption() }
-        let model = Studio(restoreSource: !isolated, starter: false, session: isolated ? nil : SessionStore(SessionStore.standard))
+        let model = Studio(restoreSource: !isolated, session: isolated ? nil : SessionStore(SessionStore.standard))
         if isolated, let i = CommandLine.arguments.firstIndex(of: "--ui-test-source"), i+1 < CommandLine.arguments.count {
             model.setSourceFolder(URL(fileURLWithPath: CommandLine.arguments[i+1]))
         }

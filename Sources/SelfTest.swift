@@ -15,6 +15,38 @@ enum SelfTest {
         }
         return condition()
     }
+    /// A studio with two layers on its canvas.
+    static func studio() -> Studio {
+        let studio = Studio(restoreSource: false)
+        let base = Layer(name: "Colour study", material: .image, image: SourceImage(data: starterPNG()!))
+        let rings = Layer(name: "Rings", material: .rings, opacity: 0.35, blend: .softLight, rotation: -18, frequency: 13, ink: Ink(0.09,0.18,0.35), paper: Ink(0.95,0.69,0.3))
+        studio.art.layers = [base, rings]; studio.art.warp.wave = 0.13; studio.art.warp.twist = 0.3
+        studio.selected = base.id; studio.schedule()
+        return studio
+    }
+    static func normalizedPNG(_ cg: CGImage, maximum: Int) -> Data? {
+        let f = min(1, Double(maximum) / Double(max(cg.width, cg.height)))
+        guard let ctx = Renderer.canvas(w: max(1, Int(Double(cg.width) * f)), h: max(1, Int(Double(cg.height) * f))) else { return nil }
+        ctx.interpolationQuality = .high; ctx.draw(cg, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        guard let result = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: result).representation(using: .png, properties: [:])
+    }
+    static func starterPNG() -> Data? {
+        guard let c = Renderer.canvas(w: 1200, h: 1200) else { return nil }
+        c.setFillColor(Ink(0.94, 0.72, 0.38).cg); c.fill(CGRect(x: 0, y: 0, width: 1200, height: 1200))
+        let colours = [Ink(0.07,0.17,0.36), Ink(0.28,0.44,0.65), Ink(0.86,0.29,0.26), Ink(0.93,0.85,0.68), Ink(0.08,0.3,0.31)]
+        c.setFillColor(colours[0].cg)
+        c.move(to: CGPoint(x: 0, y: 180)); c.addCurve(to: CGPoint(x: 1200, y: 740), control1: CGPoint(x: 650, y: -240), control2: CGPoint(x: 300, y: 1150)); c.addLine(to: CGPoint(x: 1200, y: 1200)); c.addLine(to: CGPoint(x: 0, y: 1200)); c.closePath(); c.fillPath()
+        c.setFillColor(colours[1].cg); c.fillEllipse(in: CGRect(x: 130, y: 240, width: 570, height: 830))
+        c.setFillColor(colours[2].cg); c.fillEllipse(in: CGRect(x: 590, y: 520, width: 500, height: 500))
+        c.setFillColor(colours[3].cg); c.fillEllipse(in: CGRect(x: 300, y: 600, width: 330, height: 330))
+        c.setFillColor(colours[4].cg)
+        c.move(to: CGPoint(x: 0,y: 0)); c.addLine(to: CGPoint(x: 1200,y: 0)); c.addLine(to: CGPoint(x: 1200,y: 310)); c.addCurve(to: CGPoint(x: 0,y: 130),control1: CGPoint(x: 750,y: 620),control2: CGPoint(x: 280,y: -100)); c.closePath(); c.fillPath()
+        c.setStrokeColor(Ink(0.97,0.86,0.59).cg); c.setLineWidth(9)
+        for i in 0..<6 { c.move(to: CGPoint(x: 80 + i*24, y: 710)); c.addCurve(to: CGPoint(x: 700 + i*24,y: 1050),control1: CGPoint(x: 400 + i*24,y: 650),control2: CGPoint(x: 400 + i*24,y: 1100)); c.strokePath() }
+        guard let cg = c.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
+    }
     static func run() {
         setbuf(stdout, nil)
         let output = URL(fileURLWithPath: CommandLine.arguments.last ?? "/private/tmp/meld-checks", isDirectory: true)
@@ -34,7 +66,7 @@ enum SelfTest {
     }
     private static func basics(output: URL) throws {
         let renderer = Renderer()
-        guard let sample = Renderer.starterPNG() else { fatalError("Starter generation failed") }
+        guard let sample = SelfTest.starterPNG() else { fatalError("Starter generation failed") }
         var art = Artwork(); art.layers = [Layer(name: "Colour study", material: .image, image: SourceImage(data: sample))]
         func check(_ value: Bool, _ message: String) {
             if !value { fputs("FAIL: \(message)\n", stderr); exit(1) }
@@ -57,7 +89,7 @@ enum SelfTest {
             check(abs(CanvasZoomGeometry.scale(CanvasZoomGeometry.fraction(scale)) - scale) < 0.00001,
                   "zoom slider round trip at \(scale)")
         }
-        let resetStudio = Studio(restoreSource: false)
+        let resetStudio = SelfTest.studio()
         resetStudio.change("twist") { $0.warp.twist = 2 }
         let nativeSlider = ResetSlider()
         nativeSlider.onChange = { value in resetStudio.change("twist") { $0.warp.twist = value } }
@@ -110,11 +142,11 @@ enum SelfTest {
             var a = art; a.aspect = shape; let cg = renderer.render(a, longEdge: 320)!
             check(cg.width == width && cg.height == height, "\(shape) canvas dimensions")
         }
-        let studio = Studio(restoreSource: false); let starting = studio.art
+        let studio = SelfTest.studio(); let starting = studio.art
         studio.addPattern(.dots); let after = studio.art
         studio.undo(); check(studio.art == starting, "undo restores experiment")
         studio.redo(); check(studio.art == after, "redo restores change")
-        let actions = Studio(restoreSource: false, starter: false)
+        let actions = Studio(restoreSource: false)
         for material in Material.allCases where material != .image {
             actions.addPattern(material)
             check(actions.current?.material == material, "\(material.label) button adds and selects its layer")
@@ -158,7 +190,7 @@ enum SelfTest {
             check(Layer(name: "Default", material: .stripes)[keyPath: path] == expected,
                   "layer slider reset agrees with model default")
         }
-        let ordering = Studio(restoreSource: false)
+        let ordering = SelfTest.studio()
         ordering.addPattern(.dots); ordering.addPattern(.checker)
         let originalLayers = ordering.art.layers
         let selectedLayer = ordering.selected
@@ -179,7 +211,7 @@ enum SelfTest {
         art = starting
         let preview = renderer.render(art, longEdge: 1000)!
         try NSBitmapImageRep(cgImage: preview).representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("preview.png"))
-        let importer = Studio(restoreSource: false)
+        let importer = SelfTest.studio()
         let beforeImport = importer.art.layers.count
         importer.importImages([output.appendingPathComponent("preview.png")])
         waitFor { !importer.importing }
@@ -226,7 +258,7 @@ enum SelfTest {
         check(orientedImage.width == 40 && orientedImage.height == 80, "camera orientation is applied when importing")
         var originals: [URL: Data] = [:]
         for url in deep.urls { originals[url] = try Data(contentsOf: url) }
-        let library = Studio(restoreSource: false, starter: false)
+        let library = Studio(restoreSource: false)
         library.setSourceFolder(materials)
         check(library.sourceFolder == materials && !library.materialsBusy && library.stage == .material, "a chosen folder isn't read until a set is made")
         library.makeTrials(count: 3); waitFor { !library.makingTrials }
@@ -236,7 +268,7 @@ enum SelfTest {
         let deepFolder = nestedOnly.appendingPathComponent("one/two", isDirectory: true)
         try FileManager.default.createDirectory(at: deepFolder, withIntermediateDirectories: true)
         try sample.write(to: deepFolder.appendingPathComponent("photo.png"))
-        let nestedStudio = Studio(restoreSource: false, starter: false)
+        let nestedStudio = Studio(restoreSource: false)
         nestedStudio.setSourceFolder(nestedOnly); nestedStudio.makeTrials(count: 2); waitFor { !nestedStudio.makingTrials }
         check(nestedStudio.error == nil && Set(nestedStudio.trials.flatMap { $0.art.layers.compactMap(\.sourcePath) }) == [deepFolder.appendingPathComponent("photo.png").path],
               "a set uses photos that are only in subfolders")
@@ -247,7 +279,7 @@ enum SelfTest {
         let empty = output.appendingPathComponent("empty-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
         for folder in [empty, empty.appendingPathComponent("missing")] {
-            let first = Studio(restoreSource: false, starter: false)
+            let first = Studio(restoreSource: false)
             first.setSourceFolder(folder); first.makeTrials(); waitFor { !first.makingTrials }
             check(first.error != nil && first.stage == .material, "a folder without photos explains itself on the start screen")
         }

@@ -29,7 +29,7 @@ enum UIBenchmark {
             let deadline = Date().addingTimeInterval(120)
             while !condition() && Date() < deadline { pump(0.005) }
         }
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         var seeds = RecipeRandom(seed: 1)
         studio.nextSeed = { seeds.next() }
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.ui-benchmark"))
@@ -75,7 +75,7 @@ enum UIBenchmark {
             store.release()
             let start = Date(); var restored: Studio?
             measure("launch with \(name)", settle: 0.2) { _ in
-                restored = Studio(restoreSource: false, starter: false, session: SessionStore(home.appendingPathComponent(name)))
+                restored = Studio(restoreSource: false, session: SessionStore(home.appendingPathComponent(name)))
                 let host = NSHostingView(rootView: StudioView(studio: restored!))
                 host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = [.minSize]
                 window.contentView = host; window.displayIfNeeded()

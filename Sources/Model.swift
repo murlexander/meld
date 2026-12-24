@@ -330,9 +330,8 @@ struct Artwork: Equatable {
     var canRedo: Bool { !future.isEmpty }
 
     /// Without a `session` nothing is saved or restored.
-    init(restoreSource: Bool = true, starter: Bool = true, defaults: UserDefaults = .standard, session: SessionStore? = nil) {
+    init(restoreSource: Bool = true, defaults: UserDefaults = .standard, session: SessionStore? = nil) {
         self.restoreSource = restoreSource; self.defaults = defaults; self.session = session
-        if starter { loadStarter(record: false) }
         if restoreSource {
             let size = defaults.double(forKey: "grid.thumbnailSize")
             if Self.thumbnailSizes.contains(size) { thumbnailSize = size }
@@ -597,13 +596,6 @@ struct Artwork: Equatable {
     private func endRendering() {
         rendering = false
         if updating { updating = false }
-    }
-    func loadStarter(record: Bool = true) {
-        let base = Layer(name: "Colour study", material: .image, image: Renderer.starterPNG().flatMap { SourceImage(data: $0) })
-        let rings = Layer(name: "Rings", material: .rings, opacity: 0.35, blend: .softLight, rotation: -18, frequency: 13, ink: Ink(0.09,0.18,0.35), paper: Ink(0.95,0.69,0.3))
-        var next = Artwork(); next.layers = [base, rings]; next.warp.wave = 0.13; next.warp.twist = 0.3
-        if record { change("starter-\(UUID())") { $0 = next } } else { art = next; schedule() }
-        selected = base.id
     }
     /// Replaces the distortion, and nothing else.
     func preset(_ name: String) {

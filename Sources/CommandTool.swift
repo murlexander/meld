@@ -192,7 +192,7 @@ enum CommandTool {
         if scan.unreadableFolders > 0 { output.report.problems.append(.init(file: folder.path, why: "\(counted(scan.unreadableFolders, "subfolder")) couldn’t be read.")) }
         say("Making \(counted(count, "picture")) from \(counted(scan.urls.count, "photograph")), seed \(seed).")
 
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         studio.nextSeed = { seed }; studio.batchAspect = format.capitalized
         studio.setSourceFolder(folder)
         settle(studio) { !studio.materialsBusy }
@@ -215,7 +215,7 @@ enum CommandTool {
         output.note(card)
         say("Making \(counted(count, "variation")) of \(recipe.lastPathComponent), seed \(seed).")
 
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         studio.nextSeed = { seed }
         studio.openRecipes([recipe])
         settle(studio) { !studio.makingTrials }

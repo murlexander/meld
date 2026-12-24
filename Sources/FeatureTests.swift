@@ -19,14 +19,14 @@ enum FeatureTests {
 
         let folder = output.appendingPathComponent("feature-sources", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Renderer.starterPNG()!.write(to: folder.appendingPathComponent("study.png"))
+        try SelfTest.starterPNG()!.write(to: folder.appendingPathComponent("study.png"))
         for (i, material) in [Material.stripes, .dots, .rings].enumerated() {
             let layer = Layer(name: material.label, material: material, frequency: Double(5 + i * 3),
                               ink: Ink(0.7 - Double(i) * 0.2, 0.25, 0.2 + Double(i) * 0.25), paper: Ink(0.95, 0.85, 0.6))
-            try Renderer.normalizedPNG(Renderer.pattern(layer, w: 600, h: 600)!, maximum: 600)!
+            try SelfTest.normalizedPNG(Renderer.pattern(layer, w: 600, h: 600)!, maximum: 600)!
                 .write(to: folder.appendingPathComponent("\(material.label).png"))
         }
-        let studio = Studio(restoreSource: false, starter: false)
+        let studio = Studio(restoreSource: false)
         studio.pasteboard = NSPasteboard(name: NSPasteboard.Name("studio.meld.tests.\(UUID().uuidString)"))
         studio.setSourceFolder(folder)
         studio.makeTrials(); wait { !studio.makingTrials }
@@ -101,7 +101,7 @@ enum FeatureTests {
         studio.picksOnly = true
         check(studio.gridSelection.map { studio.favouriteTrials.contains($0) } == true, "showing picks keeps a visible selection")
         studio.picksOnly = false
-        check(Studio(restoreSource: false, starter: false).commandTarget == nil, "menu commands have no target on the start screen")
+        check(Studio(restoreSource: false).commandTarget == nil, "menu commands have no target on the start screen")
         studio.openTrial(firstPicks[1])
 
         // Value studies change only the displayed preview.
