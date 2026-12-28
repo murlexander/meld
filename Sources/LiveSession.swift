@@ -159,7 +159,7 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     private var musicClock: () -> Double { { [weak music] in music?.currentTime ?? 0 } }
     private func load(_ file: URL) {
         music = try? AVAudioPlayer(contentsOf: file)
-        music?.numberOfLoops = -1; music?.volume = Self.silent ? 0 : 1; music?.prepareToPlay()
+        music?.numberOfLoops = -1; music?.prepareToPlay()
     }
     /// Keeps the record of the music true: a stretch ends with a pause, and also when the display was held
     /// up and the music went on without the picture.
@@ -234,8 +234,6 @@ final class LiveSession: NSObject, NSWindowDelegate, AVAudioPlayerDelegate {
     }
     /// Where a performance stays that nobody saved. The last ten are there.
     static var shelf = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Meld Live", isDirectory: true)
-    /// For tests, which make no sound.
-    static var silent = false
     /// Ending takes one key, so what was played is kept, unless it was saved a moment ago or hardly began.
     private func keep() {
         let time = player.show.time, files = FileManager.default, folder = Self.shelf

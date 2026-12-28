@@ -65,8 +65,6 @@ final class LiveRenderer {
     func reset() { memset(lights.contents(), 0, lights.length); cells = nil }
     /// Lets go of everything that can be made again, after the graphics card failed.
     func recover() { canvas = nil; reset() }
-    /// For tests: a frame fails instead of being drawn.
-    var failure: (() -> Error?)?
 
     // MARK: Photographs
 
@@ -125,7 +123,6 @@ final class LiveRenderer {
     }
     /// `frame` was made for `width` × `height`, and `target` may have another size.
     func draw(_ frame: LiveFrame, width: Int, height: Int, into target: MTLTexture, with commands: MTLCommandBuffer) throws {
-        if let error = failure?() { throw error }
         let canvas = try prepare(width, height), long = Double(max(width, height))
         var look = frame.look, sheets = frame.sheets
         look.screenSize = .init(Float(target.width), Float(target.height), 0, 0)

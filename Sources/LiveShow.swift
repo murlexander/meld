@@ -221,8 +221,6 @@ final class LiveShow {
         var kept = goal; kept.takeColour(from: new)
         tintGoal = kept; tint = 0.05; tintLength = settings.slow ? 9 : 4.5
     }
-    /// Whether the picture has arrived and only drifts, for tests and the contact sheet.
-    var resting: Bool { passage >= 0.98 }
 
     // MARK: What to draw
 

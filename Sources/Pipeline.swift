@@ -246,8 +246,7 @@ enum TrialExporter {
 
     /// Renders and writes PNGs with their recipe cards. Cancellation stops new work and is
     /// checked again before encoding and writing; finished files are kept.
-    static func write(_ chosen: [Trial], into folder: URL, size: ExportSize = .standard,
-                      render: @escaping (Artwork, Int) -> CGImage? = Renderer.renderAlone, photos: PhotoReader? = nil,
+    static func write(_ chosen: [Trial], into folder: URL, size: ExportSize = .standard, photos: PhotoReader? = nil,
                       cancelled: () -> Bool, progress: (Int) -> Void) -> Outcome {
         var outcome = Outcome()
         // Encoding overlaps the next render; three lanes keep the GPU busy. Renders take
@@ -259,7 +258,7 @@ enum TrialExporter {
                 // Restored picks read their photographs here and release them again, so memory stays bounded.
                 let trial = try photos?.filled(chosen[i]) ?? chosen[i]
                 guard let written = try write(trial, to: folder.appendingPathComponent("\(trial.title).png"), size: size, replacing: false,
-                                              render: render, renderLane: renderLane, hashes: hashes, cancelled: cancelled) else { return nil }
+                                              renderLane: renderLane, hashes: hashes, cancelled: cancelled) else { return nil }
                 return (thumbnailed(chosen[i], from: written.image), written) // Never `trial`, which holds its photographs.
             } }
         } deliver: { i, result in
@@ -283,7 +282,7 @@ enum TrialExporter {
     /// read is saved at 2400 pixels from memory, with the size in its name. `replacing` means the
     /// user agreed to replace the PNG, and with it its card; otherwise neither file is ever
     /// overwritten, and the pair takes the next free name. Returns nil if cancelled.
-    static func write(_ trial: Trial, to url: URL, size: ExportSize, replacing: Bool, render: (Artwork, Int) -> CGImage? = Renderer.renderAlone,
+    static func write(_ trial: Trial, to url: URL, size: ExportSize, replacing: Bool,
                       renderLane: NSLock = NSLock(), hashes: SourceHashes = SourceHashes(), cancelled: () -> Bool) throws -> Written? {
         if cancelled() { return nil }
         var edge = size.rawValue, unavailable: String?
@@ -297,7 +296,7 @@ enum TrialExporter {
                 catch { return nil }
                 if cancelled() { return nil }
             }
-            return render(source, edge).map { ($0, LargeExport.detail(source, edge: edge)) }
+            return Renderer.renderAlone(source, longEdge: edge).map { ($0, LargeExport.detail(source, edge: edge)) }
         }
         renderLane.unlock()
         if cancelled() { return nil }

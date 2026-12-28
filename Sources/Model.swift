@@ -206,7 +206,7 @@ struct Artwork: Equatable {
     private(set) var confirmation: String?
     @ObservationIgnored private var confirmationEnd: DispatchWorkItem?
     /// Tells VoiceOver that work has ended. Alerts are read by the system.
-    @ObservationIgnored var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+    private func announce(_ text: String) { AccessibilityNotification.Announcement(text).post() }
     var revision = 0
     var comparing = false
     var exporting = false
@@ -259,12 +259,10 @@ struct Artwork: Equatable {
         thumbnailSize = sizes[min(sizes.count - 1, max(0, index + step))]
         if restoreSource { defaults.set(thumbnailSize, forKey: "grid.thumbnailSize") }
     }
-    /// Tests use a private pasteboard so they never replace the user's clipboard.
+    /// Benchmarks and snapshots use a private pasteboard so they never replace the user's clipboard.
     @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Seeds new sets and variations. The benchmark fixes it so its runs repeat the same work.
     @ObservationIgnored var nextSeed: () -> UInt64 = { UInt64.random(in: 0...UInt64.max) }
-    /// Full-size export rendering, which tests replace to make a pick fail.
-    @ObservationIgnored var renderExport: (Artwork, Int) -> CGImage? = Renderer.renderAlone
     @ObservationIgnored private var nextTrialNumber = 1
     @ObservationIgnored private var nextGroupID = 1
     @ObservationIgnored private var setCount = 0
@@ -1132,7 +1130,7 @@ struct Artwork: Equatable {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
                 // A few picks render and encode at once; the contact sheet keeps their chosen order.
-                outcome = TrialExporter.write(chosen, into: folder, size: size, render: self.renderExport, photos: photos, cancelled: { task.cancelled }) { progress in
+                outcome = TrialExporter.write(chosen, into: folder, size: size, photos: photos, cancelled: { task.cancelled }) { progress in
                     DispatchQueue.main.async { self.trialExportProgress = progress }
                 }
                 if let failure = outcome.failure { throw failure }
@@ -1188,12 +1186,12 @@ struct Artwork: Equatable {
             return
         }
         // The save panel asked about this PNG only if it was already there.
-        let replacing = FileManager.default.fileExists(atPath: url.path), render = renderExport
+        let replacing = FileManager.default.fileExists(atPath: url.path)
         beginWork(); exporting = true
         exportQueue.async { [weak self] in
             guard let self else { return }
             do {
-                let written = try autoreleasepool { try TrialExporter.write(trial, to: url, size: size, replacing: replacing, render: render, cancelled: { false })! }
+                let written = try autoreleasepool { try TrialExporter.write(trial, to: url, size: size, replacing: replacing, cancelled: { false })! }
                 DispatchQueue.main.async {
                     self.exporting = false
                     let renamed = written.unavailable == nil && written.url.lastPathComponent != url.lastPathComponent

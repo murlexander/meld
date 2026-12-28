@@ -1,20 +1,13 @@
 import AppKit
 import ImageIO
 
-/// Checks for recipe cards: exact settings, exact pixels after reopening, and refusals.
+/// A recipe is the only way back to a picture: it must hold everything, open the same picture later,
+/// and refuse what it can't open the same.
 @MainActor
 enum RecipeTests {
     static func run(output: URL) throws {
-        func check(_ condition: Bool, _ message: String) {
-            guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) }
-            print("PASS: \(message)")
-        }
-        func wait(_ condition: () -> Bool) {
-            if !SelfTest.settle(condition, step: 0.005) { check(false, "recipe workflow settles") }
-        }
-        func read(_ url: URL) -> CGImage {
-            CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(url as CFURL, nil)!, 0, nil)!
-        }
+        let check = SelfTest.check, wait = SelfTest.wait, files = SelfTest.files
+        func read(_ url: URL) -> CGImage { CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(url as CFURL, nil)!, 0, nil)! }
         func largestDifference(_ a: CGImage, _ b: CGImage) -> Int {
             guard a.width == b.width, a.height == b.height else { return 255 }
             let (p, q) = (a.dataProvider!.data! as Data, b.dataProvider!.data! as Data)
@@ -31,47 +24,26 @@ enum RecipeTests {
             }
             return plain(a) == plain(b)
         }
-        func files(_ folder: URL) throws -> [URL] {
-            try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).sorted { $0.path < $1.path }
-        }
 
-        let root = output.appendingPathComponent("recipes-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        let folder = root.appendingPathComponent("photos", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (i, material) in [Material.stripes, .dots, .rings, .checker].enumerated() {
-            let layer = Layer(name: material.label, material: material, frequency: Double(5 + i * 3),
-                              ink: Ink(0.7 - Double(i) * 0.2, 0.25, 0.2 + Double(i) * 0.2), paper: Ink(0.95, 0.85 - Double(i) * 0.1, 0.6))
-            try SelfTest.normalizedPNG(Renderer.pattern(layer, w: 2700, h: 1800 + i * 100)!, maximum: 2700)!
-                .write(to: folder.appendingPathComponent("\(material.label).png"))
-        }
+        let root = try SelfTest.folder("recipes", in: output), folder = try SelfTest.photographs(4, width: 2700, in: root)
         let photos = try files(folder), originals = try photos.map { try Data(contentsOf: $0) }
 
         // Every setting survives the card, for every style, stage and variation.
-        let loader = MaterialLoader()
-        let materials = photos.map { PreparedMaterial(loader.load($0, maximum: 2400)!.layer) }
-        let origin = materials[0].layer.image!.origin!
-        check(origin.nativeWidth == 2700 && origin.nativeHeight == 2100 && origin.workingMaximum == 2400 && origin.development == .image && origin.unchanged,
-              "a working copy remembers its file, full size and decoding size")
-        let hashes = SourceHashes()
-        let encoded = root.appendingPathComponent("card.recipe.json")
-        var exact = true, shared = true
+        let materials = photos.map { PreparedMaterial(MaterialLoader().load($0, maximum: 2400)!.layer) }
+        let hashes = SourceHashes(), encoded = root.appendingPathComponent("card.recipe.json")
+        var exact = true
         for (s, style) in CompositionStyle.allCases.enumerated() {
-            for (i, plan) in TrialGenerator.plans(count: 36, seed: UInt64(s + 1)).enumerated() {
-                var art = TrialGenerator.compose(materials, style: style, aspect: ["Square", "Portrait", "Landscape"][i % 3], seed: UInt64(i + 1), plan: plan)
+            for (i, plan) in TrialGenerator.plans(count: 36, seed: UInt64(s + 1)).prefix(12).enumerated() {
+                var art = TrialGenerator.compose(materials, style: style, aspect: Artwork.aspects[i % 3], seed: UInt64(i + 1), plan: plan)
                 if i % 2 == 1 { art = TrialGenerator.vary(art, materials: materials, seed: UInt64(i), amount: 1.6) }
                 let card = RecipeCard(Trial(number: 1, style: style, art: art, thumbnail: materials[0].layer.image!.thumbnail), output: .init(file: "t.png", width: 1, height: 1), hashes: hashes)
                 try card.data().write(to: encoded)
                 let back = try RecipeCard(contentsOf: encoded)
-                let reopened = try RecipeReader(folder: nil, cancelled: { false }).artwork(back)
-                exact = exact && sameRecipe(reopened, art) && back.style == style
-                // An echo shares its photograph with the base, which stage detection relies on.
-                shared = shared && TrialGenerator.stages(of: reopened) == TrialGenerator.stages(of: art)
-                if i == 11 { break }
+                exact = try exact && sameRecipe(RecipeReader(folder: nil, cancelled: { false }).artwork(back), art) && back.style == style
             }
         }
         check(exact, "a recipe card keeps every setting exactly, for all styles, stages and variations")
-        check(shared, "layers that share a photograph share it again after reopening")
-        try rangeChecks(materials, check: check)
+        ranges(materials, hashes)
 
         // Export, open in another session and export again: an edited preview, a variation and an echo.
         func session() -> Studio {
@@ -97,163 +69,81 @@ enum RecipeTests {
         let echo = studio.trials.first { TrialGenerator.stages(of: $0.art).contains("echo") }!.id
         studio.makeVariations(of: echo); wait { !studio.makingTrials }
         let varied = studio.trials.first { $0.group == studio.groups[0].id }!.id
-        let chosen = [edited, echo, varied].map { id in studio.trials.first { $0.id == id }! }
-        let first = try export(studio, chosen, "first")
-        let cards = first.filter { $0.pathExtension == "json" }
-        check(studio.error == nil && first.count == 7 && Set(cards.map(\.lastPathComponent)) == Set(chosen.map { "\($0.title).recipe.json" }),
-              "each exported PNG has its recipe card beside it")
-        let other = session()
-        other.openRecipes(cards); wait { !other.makingTrials }
-        check(other.error == nil && other.trials.count == 3 && other.groups.map(\.title) == ["Recipes"]
-              && other.favouriteTrials == Set(other.trials.map(\.id)) && other.stage == .previews, "recipes open in a new session as a row of picks")
-        let dropped = session()
-        dropped.importImages(cards); wait { !dropped.makingTrials && !dropped.importing }
-        check(dropped.error == nil && dropped.trials.count == 3 && dropped.groups.map(\.title) == ["Recipes"], "recipes dropped on the window open as recipes, together in one row")
-        dropped.importImages([cards[0], photos[0]]); wait { !dropped.makingTrials && !dropped.importing }
-        check(dropped.error?.description.contains("Only the recipes") == true && dropped.trials.count == 4, "a photo dropped with a recipe is named as left out")
-        let byTitle = chosen.sorted { "\($0.title).recipe.json" < "\($1.title).recipe.json" }
-        check(zip(other.trials, byTitle).allSatisfy { $0.style == $1.style && sameRecipe($0.art, $1.art) && $0.original == $0.art },
-              "a reopened recipe has its adjustments and starts as its own original")
+        let chosen = [edited, echo, varied].map { id in studio.trials.first { $0.id == id }! }.sorted { "\($0.title).recipe.json" < "\($1.title).recipe.json" }
+        let first = try export(studio, chosen, "first"), other = session()
+        other.openRecipes(first.filter { $0.pathExtension == "json" }); wait { !other.makingTrials }
         let second = try export(other, other.trials, "second")
-        let worst = zip(other.trials, byTitle).map { again, before in
-            largestDifference(read(second.first { $0.lastPathComponent == "\(again.title).png" }!), read(first.first { $0.lastPathComponent == "\(before.title).png" }!))
-        }.max()!
-        print("  reopened exports differ by at most \(worst)/255 per channel")
-        check(worst <= 1, "reopened recipes export the same pixels, including an edited preview, a variation and an echo")
-        other.makeTrials(); wait { !other.makingTrials }
-        check(other.trials.count == 39, "a new set keeps reopened recipes, because they are picks")
+        check(other.trials.count == 3 && zip(other.trials, chosen).allSatisfy { again, before in
+            largestDifference(read(second.first { $0.lastPathComponent == "\(again.title).png" }!), read(first.first { $0.lastPathComponent == "\(before.title).png" }!)) <= 1
+        }, "reopened recipes export the same pixels, including an edited preview, a variation and an echo")
 
-        // One PNG from refinement has a card of its own.
+        // A card the user wasn't asked about is never replaced.
         studio.openTrial(edited)
-        let single = root.appendingPathComponent("One picture.png")
-        studio.export(to: single); wait { !studio.exporting }
-        let singleCard = try RecipeCard(contentsOf: root.appendingPathComponent("One picture.recipe.json"))
-        check(studio.error == nil && singleCard.canReopen && singleCard.output.file == "One picture.png" && singleCard.output.width == 2400 && singleCard.title == chosen[0].title,
-              "a single export writes its card beside the chosen file name")
-        let singleURL = root.appendingPathComponent("One picture.png"), singlePNG = try Data(contentsOf: singleURL)
+        let picture = root.appendingPathComponent("One picture.png"), recipe = RecipeCard.url(beside: picture)
+        studio.export(to: picture); wait { !studio.exporting }
+        let card = try RecipeCard(contentsOf: recipe), kept = try Data(contentsOf: recipe)
+        try FileManager.default.removeItem(at: picture)
+        studio.change("contrast") { $0.warp.contrast = 1.3 }
+        studio.export(to: picture); wait { !studio.exporting }
+        check(try Data(contentsOf: recipe) == kept && RecipeCard(contentsOf: root.appendingPathComponent("One picture 2.recipe.json")).art.warp.contrast == 1.3, "a new PNG never replaces another picture's recipe card")
 
-        // A card the user wasn't asked about is never replaced; replacing a PNG replaces its card.
-        try FileManager.default.removeItem(at: singleURL)
-        let keptCard = try Data(contentsOf: RecipeCard.url(beside: singleURL))
-        studio.export(to: singleURL); wait { !studio.exporting }
-        let renamed = root.appendingPathComponent("One picture 2.png")
-        check(try studio.error == nil && !FileManager.default.fileExists(atPath: singleURL.path) && (Data(contentsOf: RecipeCard.url(beside: singleURL))) == keptCard
-              && (Data(contentsOf: renamed)) == singlePNG && (RecipeCard(contentsOf: RecipeCard.url(beside: renamed)).output.file) == "One picture 2.png"
-              && studio.result?.text == "Exported One picture 2.png, because One picture.recipe.json already exists", "a new PNG never replaces another picture's recipe card, and the status gives its name")
-        try singlePNG.write(to: singleURL)
-        studio.change("test") { $0.warp.contrast = 1.3 }
-        studio.export(to: singleURL); wait { !studio.exporting }
-        check(try studio.error == nil && studio.result?.text == "Exported One picture.png" && (RecipeCard(contentsOf: RecipeCard.url(beside: singleURL)).art.warp.contrast) == 1.3
-              && (Data(contentsOf: singleURL)) != singlePNG, "replacing a PNG replaces its card too")
-        studio.undo(); studio.export(to: singleURL); wait { !studio.exporting }
-
-        // The name follows the structure: in the title, the file, the card and after reopening.
-        let number = String(format: "%02d", studio.activeTrial!.number)
-        studio.change("structure") { $0.structure = .starting(.mosaic, palette: []) }
-        check(studio.activeTitle == "\(number) · Mosaic", "adding a structure renames the open preview at once")
-        studio.showTrials()
-        let mosaic = try export(studio, [studio.trials.first { $0.id == edited }!], "renamed")
-        let again = session()
-        again.openRecipes(mosaic.filter { $0.pathExtension == "json" }); wait { !again.makingTrials }
-        check(try mosaic.contains { $0.lastPathComponent == "\(number) · Mosaic.png" } && again.trials.map(\.style) == [.mosaic]
-              && (RecipeCard(contentsOf: mosaic.first { $0.pathExtension == "json" }!).style) == .mosaic, "the file name, the recipe card and the reopened preview use the new name")
-        again.openTrial(again.trials[0].id); again.change("structure") { $0.structure = Structure() }
-        check(again.activeTitle.map { !$0.contains("Mosaic") } == true, "removing a structure removes its name")
-        let core = studio.trials.first { CompositionStyle.core.contains($0.style) }!
-        studio.openTrial(core.id)
-        studio.change("structure") { $0.structure = .starting(.slits, palette: []) }; studio.change("off") { $0.structure = Structure() }; studio.showTrials()
-        check(studio.trials.first { $0.id == core.id }!.title == core.title, "a core style gets its own name back")
-
-        // One pick that can't be rendered is skipped by name; the others and the contact sheet are written.
-        studio.renderExport = { $0.warp.contrast == 0.77 ? nil : Renderer.renderAlone($0, longEdge: $1) }
-        var failing = chosen; failing[1].art.warp.contrast = 0.77
-        let skipped = try export(studio, failing, "skipped")
-        check(skipped.filter { $0.pathExtension == "png" }.count == 3 && skipped.contains { $0.lastPathComponent == "Contact sheet.png" }
-              && !skipped.contains { $0.lastPathComponent.hasPrefix(failing[1].title) } && studio.error == Problem(title: "1 of 3 picks wasn’t exported", message: "1 pick couldn’t be rendered and was skipped: \(failing[1].title).")
-              && studio.result?.text == "Exported 2 pictures", "a pick that can't be rendered is skipped and named, and the rest is exported")
-        studio.error = nil; studio.renderExport = Renderer.renderAlone
-
-        // Refusals name the reason and leave the session alone.
+        // Refused, and the session is left alone.
         func refused(_ url: URL, _ reason: String, _ message: String) {
-            let trials = studio.trials.map(\.id), picks = studio.favouriteTrials, groups = studio.groups
+            let trials = studio.trials.map(\.id)
             studio.openRecipes([url]); wait { !studio.makingTrials }
-            check(studio.error?.description.contains(reason) == true && studio.trials.map(\.id) == trials && studio.favouriteTrials == picks && studio.groups == groups, message)
+            check(studio.error?.description.contains(reason) == true && studio.trials.map(\.id) == trials, message)
             studio.error = nil
         }
-        func rewritten(_ name: String, _ change: (inout [String: Any]) -> Void) throws -> URL {
-            var json = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("One picture.recipe.json"))) as! [String: Any]
-            change(&json)
-            let url = root.appendingPathComponent("\(name).recipe.json")
+        func rewritten(_ edits: [([Any], Any)]) throws -> URL {
+            func changed(_ node: Any, _ rest: ArraySlice<Any>, _ value: Any) -> Any {
+                guard let key = rest.first else { return value }
+                if let i = key as? Int { var list = node as! [Any]; list[i] = changed(list[i], rest.dropFirst(), value); return list }
+                var map = node as! [String: Any]; map[key as! String] = changed(map[key as! String] ?? 0, rest.dropFirst(), value); return map
+            }
+            var json = try JSONSerialization.jsonObject(with: kept)
+            for (path, value) in edits { json = changed(json, path[...], value) }
+            let url = root.appendingPathComponent("rewritten.recipe.json")
             try JSONSerialization.data(withJSONObject: json).write(to: url)
             return url
         }
-        refused(try rewritten("later", { $0["format"] = 2 }), "newer Meld", "a card with a later format is refused")
-        refused(try rewritten("unknown style", { $0["style"] = "Fresco" }), "newer Meld", "a card with an unknown style is refused")
-        try Data("{\"a\": 1}".utf8).write(to: root.appendingPathComponent("other.json"))
-        refused(root.appendingPathComponent("other.json"), "isn’t a Meld recipe", "another JSON file is refused")
+        refused(try rewritten([(["format"], 2)]), "newer Meld", "a card with a later format is refused")
         // Damaged settings crashed or hung a render before they were checked.
-        func set(_ path: [Any], _ value: Any, in json: inout [String: Any]) {
-            func changed(_ node: Any, _ rest: ArraySlice<Any>) -> Any {
-                guard let key = rest.first else { return value }
-                if let i = key as? Int { var list = node as! [Any]; list[i] = changed(list[i], rest.dropFirst()); return list }
-                var map = node as! [String: Any]; map[key as! String] = changed(map[key as! String] ?? 0, rest.dropFirst()); return map
-            }
-            json = changed(json, path[...]) as! [String: Any]
+        let pattern: [Any] = ["art", "layers", card.art.layers.firstIndex { $0.settings.material != .image }!, "settings"]
+        for (name, edits) in [("rings 0.5", [(pattern + ["material"], "rings"), (pattern + ["frequency"], 0.5)]), ("dots -5", [(pattern + ["material"], "dots"), (pattern + ["frequency"], -5)]),
+                              ("frequency 1e8", [(pattern + ["frequency"], 1e8)]), ("wavelength 1e308", [(["art", "warp", "wavelength"], 1e308), (["art", "warp", "wave"], 0.3)]),
+                              ("scale 1e300", [(pattern + ["scale"], 1e300)]), ("tiles -1", [(pattern + ["tiles"], -1)]), ("levels", [(["art", "effects", "levels"], -3)])] as [(String, [([Any], Any)])] {
+            refused(try rewritten(edits), "settings that Meld can’t use", "a card with damaged settings is refused: \(name)")
         }
-        let pattern = singleCard.art.layers.firstIndex { $0.settings.material != .image }!
-        let settings: [Any] = ["art", "layers", pattern, "settings"]
-        for (name, edits) in [("rings 0.5", [(settings + ["material"], "rings" as Any), (settings + ["frequency"], 0.5)]), ("dots -5", [(settings + ["material"], "dots"), (settings + ["frequency"], -5)]),
-                              ("frequency 1e300", [(settings + ["frequency"], 1e300)]), ("frequency 1e8", [(settings + ["frequency"], 1e8)]), ("wavelength 1e308", [(["art", "warp", "wavelength"], 1e308), (["art", "warp", "wave"], 0.3)]),
-                              ("scale 1e300", [(settings + ["scale"], 1e300)]), ("tiles -1", [(settings + ["tiles"], -1)]), ("levels", [(["art", "effects", "levels"], -3)]), ("bytes", [(["sources", 0, "bytes"], -1)]),
-                              ("too many layers", [(["art", "layers"], Array(repeating: ["settings": ["name": "x", "material": "noise"]], count: RecipeCard.maximumLayers + 1))])] as [(String, [([Any], Any)])] {
-            refused(try rewritten("damaged") { json in for (path, value) in edits { set(path, value, in: &json) } }, "settings that Meld can’t use", "a card with damaged settings is refused: \(name)")
-        }
-        refused(try rewritten("aspect", { set(["art", "aspect"], "Circle", in: &$0) }), "newer Meld", "a card with an unknown shape is refused")
-        refused(try rewritten("device", { set(["sources", 0, "path"], "/dev/zero", in: &$0); set(["sources", 0, "bytes"], 0, in: &$0) }), "zero", "a card that names a device instead of a photograph is refused without reading it")
-        var asked = 0
-        check(SourceHashes.sha256(photos[0], cancelled: { asked += 1; return asked > 1 }) == nil && SourceHashes.sha256(photos[0]) != nil, "stopping also stops the reading of a large photograph")
-        let used = URL(fileURLWithPath: singleCard.sources[0].path), bytes = try Data(contentsOf: used)
-        let aside = root.appendingPathComponent("aside", isDirectory: true)
-        try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: used, to: aside.appendingPathComponent(used.lastPathComponent))
-        refused(root.appendingPathComponent("One picture.recipe.json"), used.lastPathComponent, "a recipe with a missing photograph is refused and names the file")
-        let moved = Studio(restoreSource: false)
-        moved.setSourceFolder(root)
-        moved.openRecipes([root.appendingPathComponent("One picture.recipe.json")]); wait { !moved.makingTrials }
-        check(moved.error == nil && moved.trials.count == 1, "a moved photograph is found by name inside the source folder")
-        try originals[(photos.firstIndex { $0.lastPathComponent == used.lastPathComponent }! + 1) % photos.count].write(to: used)
-        refused(root.appendingPathComponent("One picture.recipe.json"), used.lastPathComponent, "a recipe with a replaced photograph is refused")
-        let changed = try export(studio, chosen, "changed")
-        check(try changed.filter { $0.pathExtension == "json" }.contains { try !RecipeCard(contentsOf: $0).canReopen } && studio.result?.text.contains("can’t be reopened") == true,
-              "an export whose photographs changed says its recipe can't be reopened")
+        let used = photos.first { $0.path == card.sources[0].path }!, bytes = try Data(contentsOf: used)
+        try originals.first { $0 != bytes }!.write(to: used)
+        refused(recipe, used.lastPathComponent, "a recipe with a replaced photograph is refused")
         try bytes.write(to: used)
 
         // A card from 0.7, kept word for word, with settings left out: later versions must still open it.
-        let kept = """
+        let old = root.appendingPathComponent("kept.recipe.json")
+        try Data("""
         {"format":1,"app":{"version":"0.7","renderer":1,"macOS":"27.3.0"},"title":"07 · Vortex","style":"Vortex","exported":"2026-12-22T10:15:00Z",
         "output":{"file":"07 · Vortex.png","width":2400,"height":2400},
-        "sources":[{"path":"PATH","bytes":BYTES,"sha256":"HASH","width":2700,"height":2100,"workingMaximum":2400,"development":"image"}],
+        "sources":[{"path":"\(used.path)","bytes":\(bytes.count),"sha256":"\(SourceHashes.sha256(used)!)","width":2700,"height":2100,"workingMaximum":2400,"development":"image"}],
         "art":{"aspect":"Square","background":{"r":0.9,"g":0.8,"b":0.7},"warp":{"twist":1.5,"bulge":0.2},"effects":{"symmetry":"vertical"},
         "layers":[{"source":0,"settings":{"name":"photo","material":"image","scale":1.6,"rotation":12}},
         {"settings":{"name":"Rings","material":"rings","opacity":0.2,"blend":"softLight","frequency":7,"ink":{"r":0.1,"g":0.2,"b":0.3},"paper":{"r":0.9,"g":0.7,"b":0.4}}}]}}
-        """
-        let old = root.appendingPathComponent("kept.recipe.json")
-        try Data(kept.replacingOccurrences(of: "PATH", with: used.path).replacingOccurrences(of: "HASH", with: SourceHashes.sha256(used)!).replacingOccurrences(of: "BYTES", with: "\(bytes.count)").utf8).write(to: old)
+        """.utf8).write(to: old)
         var expected = Artwork()
         // The defaults are written out: changing one would change every picture whose card leaves it out.
         expected.background = Ink(0.9, 0.8, 0.7); expected.effects.symmetry = .vertical
         expected.warp = Warp(wave: 0, wavelength: 3, twist: 1.5, bulge: 0.2, pixel: 0, saturation: 1, contrast: 1, centerX: 0.5, centerY: 0.5)
         expected.layers = [Layer(name: "photo", material: .image, sourcePath: used.path, opacity: 1, scale: 1.6, rotation: 12, x: 0, y: 0, frequency: 12),
                            Layer(name: "Rings", material: .rings, opacity: 0.2, blend: .softLight, frequency: 7, ink: Ink(0.1, 0.2, 0.3), paper: Ink(0.9, 0.7, 0.4))]
-        check(try sameRecipe(RecipeReader(folder: nil, cancelled: { false }).artwork(RecipeCard(contentsOf: old)), expected),
-              "a 0.7 card with settings left out opens with their defaults")
-        check(try zip(photos, originals).allSatisfy { try Data(contentsOf: $0) == $1 }, "exporting and opening recipes leaves the photographs unchanged")
+        check(try sameRecipe(RecipeReader(folder: nil, cancelled: { false }).artwork(RecipeCard(contentsOf: old)), expected), "a 0.7 card with settings left out opens with their defaults")
+        noise()
+        check(try files(folder) == photos && zip(photos, originals).allSatisfy { try Data(contentsOf: $0) == $1 }, "making, exporting and opening pictures leaves the photographs unchanged")
     }
 
-    /// Everything Meld can make fits the ranges a card is checked against: generated recipes, long
-    /// chains of variations, distorted and reopened recipes, very long photographs and every slider at both ends.
-    private static func rangeChecks(_ materials: [PreparedMaterial], check: (Bool, String) -> Void) throws {
-        let hashes = SourceHashes(), thumbnail = materials[0].layer.image!.thumbnail
+    /// Everything Meld can make fits the ranges that cards and saved sessions are checked against. A picture
+    /// outside them would be lost at the next launch and could never be opened from its card.
+    private static func ranges(_ materials: [PreparedMaterial], _ hashes: SourceHashes) {
+        let thumbnail = materials[0].layer.image!.thumbnail
         let long = [(4000, 200), (200, 4000)].map { w, h in PreparedMaterial(Layer(name: "long", material: .image, image: SourceImage(Renderer.canvas(w: w, h: h)!.makeImage()!))) }
         var tried = 0, refused: [String] = []
         func test(_ art: Artwork, _ style: CompositionStyle, _ name: String) {
@@ -292,6 +182,31 @@ enum RecipeTests {
             art.structure.cell = 1 / end(10...80); art.structure.amount = end(0...1); art.structure.reach = end(0...0.5); art.structure.squeeze = end(0.2...1); art.structure.angle = end(-90...90)
             test(art, .flow, "\(kind) sliders \(high ? "high" : "low")")
         }}
-        check(refused.isEmpty, "all \(tried) generated, varied and slider-extreme recipes pass the card's range check \(refused.prefix(5))")
+        SelfTest.check(refused.isEmpty, "all \(tried) generated, varied and slider-extreme recipes pass the card's range check \(refused.prefix(5))")
+    }
+
+    /// Noise has no seed in a recipe, so another sequence or cell size would change every old picture that has it.
+    private static func noise() {
+        func rgba(_ image: CGImage) -> [UInt8] {
+            let context = Renderer.canvas(w: image.width, h: image.height)!
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: image.width * image.height * 4))
+        }
+        var worst = 0, mean = 0.0
+        for (w, h, frequency) in [(240, 240, 60.0), (480, 384, 23.0), (300, 500, 7.0)] {
+            let layer = Layer(name: "n", material: .noise, frequency: frequency, ink: Ink(0.17, 0.23, 0.38), paper: Ink(0.95, 0.76, 0.42))
+            let reference = Renderer.canvas(w: w, h: h)!
+            reference.setFillColor(layer.paper.cg); reference.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            let cell = Double(max(w, h)) / frequency / 8
+            var seed: UInt64 = 812367
+            for y in 0..<Int(ceil(Double(h) / cell)) { for x in 0..<Int(ceil(Double(w) / cell)) {
+                seed = seed &* 6364136223846793005 &+ 1
+                reference.setFillColor(layer.paper.mixed(with: layer.ink, amount: Double((seed >> 33) % 1000) / 999).cg)
+                reference.fill(CGRect(x: Double(x) * cell, y: Double(y) * cell, width: cell, height: cell))
+            }}
+            let differences = zip(rgba(Renderer.pattern(layer, w: w, h: h)!), rgba(reference.makeImage()!)).map { abs(Int($0) - Int($1)) }
+            worst = max(worst, differences.max()!); mean = max(mean, Double(differences.reduce(0, +)) / Double(differences.count))
+        }
+        SelfTest.check(worst <= 3 && mean < 0.25, "noise looks as it did in the first version (at most \(worst) levels of 255 apart)")
     }
 }

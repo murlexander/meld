@@ -9,7 +9,6 @@ struct MaterialScan {
 }
 struct LoadedMaterial {
     var layer: Layer
-    var usedRawPreview: Bool
 }
 
 /// Reads originals only. The artwork keeps a bounded, independently embedded copy.
@@ -97,7 +96,7 @@ final class MaterialLoader {
         }
         var layer = Layer(name: url.deletingPathExtension().lastPathComponent + (isRaw ? (usedPreview ? " (RAW preview)" : " (RAW)") : ""), material: .image, image: SourceImage(cg, origin: origin))
         layer.sourcePath = url.path
-        return LoadedMaterial(layer: layer, usedRawPreview: usedPreview)
+        return LoadedMaterial(layer: layer)
     }
     private func raster(_ image: CIImage, maximum: Int) -> CGImage? {
         guard !image.extent.isEmpty, !image.extent.isInfinite else { return nil }

@@ -28,7 +28,7 @@ final class LivePlayer {
     private var pictures: [Int: (place: Int, picture: LivePicture)] = [:], asked = -1, place = 0, ended = false
     private var used: [LiveStart] = []
     /// Seconds between two rounds of attempts when there is nothing to show.
-    private let patience: Double
+    private static let patience = 5.0
     /// Something that nobody has been told yet, and whether something is wrong now.
     private var news: String?, troubled = false
     /// Why there is no picture at all. Only a video gives up.
@@ -37,8 +37,8 @@ final class LivePlayer {
 
     /// With `waits` the show stops for a picture that isn't ready, so that a video is always the same.
     /// `starts` are the pictures of an earlier performance and the moments they came, and `played` is its length.
-    init(_ settings: LiveSettings, material: LiveMaterial, cues: [LiveCueAt] = [], starts: [LiveStart] = [], played: Double = 0, input: Input = .none, waits: Bool, patience: Double = 5) {
-        self.material = material; self.waits = waits; self.input = input; self.patience = patience; earlier = starts
+    init(_ settings: LiveSettings, material: LiveMaterial, cues: [LiveCueAt] = [], starts: [LiveStart] = [], played: Double = 0, input: Input = .none, waits: Bool) {
+        self.material = material; self.waits = waits; self.input = input; earlier = starts
         waiting = cues.sorted { $0.at < $1.at }
         follower = LiveSound.Follower(slow: settings.slow)
         material.patient = waits
@@ -71,7 +71,7 @@ final class LivePlayer {
             guard failures % max(1, material.choices) == 0 else { continue }
             problem = error; tell(error.localizedDescription)
             if waits { hopeless = true; lock.broadcast(); return }
-            let next = Date().addingTimeInterval(patience)
+            let next = Date().addingTimeInterval(Self.patience)
             while !ended, lock.wait(until: next) {}
         }
     }

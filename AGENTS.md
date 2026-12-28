@@ -46,12 +46,13 @@ Always give `--render`. Without it, `meld live` opens a window that fills the ow
 
 ```sh
 zsh build.sh   # builds and signs Meld.app in this folder
-./Meld.app/Contents/MacOS/Meld --self-test /private/tmp/meld-checks   # about 1.5 minutes
+./Meld.app/Contents/MacOS/Meld --self-test /private/tmp/meld-checks   # about a minute
 ```
 
 - The output folder of the self-test must be under `/private/tmp` and new each time, because files from an earlier run make a check fail. The test needs the graphics system, so run it from a normal terminal, and never two full ones at once. `MELD_SUITES` runs parts of it, which can go side by side.
 - To look at the interface, use `--ui-snapshot`. It photographs a window that stays behind all others, and needs the Screen Recording permission. For timing, use `--benchmark`, `--ui-benchmark` and `--live-benchmark`. All are described in `docs/DEVELOPMENT.md`.
 - Don't install a build over the owner's app unless asked.
+- The default for a change is no test. Add one only when a break would go unnoticed and cost the owner something. The few there are protect the photographs, sessions, recipes, exports and the limit on flashing in Live.
 - Tests give `SessionStore` a folder of their own. Only the normal launch uses `SessionStore.standard`.
 - Don't rename an accessibility identifier. Add new controls to the list in `docs/DEVELOPMENT.md`.
 - If an existing recipe would render differently, raise `RecipeCard.currentRenderer`.

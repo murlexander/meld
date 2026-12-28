@@ -2,8 +2,8 @@
 /// build Meld have no Metal compiler. `LiveRenderer` lists the passes in their order.
 ///
 /// Every place is measured from the lower left corner in long edges of the canvas, so a picture is
-/// the same at any size. The formulas follow `Renderer` and `Structure`, and `LiveTests` compares
-/// the two. What Live adds: every distortion and structure has an amount that grows from nothing, and
+/// the same at any size. The formulas follow `Renderer` and `Structure`, so change
+/// both together. What Live adds: every distortion and structure has an amount that grows from nothing, and
 /// it grows place by place (`spread`), so one picture turns into the next without a cut.
 enum LiveShaders {
     static let source = """

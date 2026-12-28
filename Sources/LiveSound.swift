@@ -160,7 +160,7 @@ enum LiveSound {
     /// and the input is started again every few seconds until it works.
     final class Microphone {
         static let patience = 0.5
-        private let source: LiveSoundSource, now: () -> Double
+        private let source = LiveSoundInput()
         private let lock = NSLock(), queue = DispatchQueue(label: "Meld.microphone")
         private var recent = [Float](repeating: 0, count: Analyser.window)
         private var analyser: Analyser?
@@ -169,7 +169,7 @@ enum LiveSound {
         /// Says once that the sound went away. It is called on the main queue.
         var trouble: ((String) -> Void)?
 
-        init(_ source: LiveSoundSource = LiveSoundInput(), now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) { self.source = source; self.now = now }
+        private func now() -> Double { ProcessInfo.processInfo.systemUptime }
         static func ask(_ answer: @escaping (Bool) -> Void) {
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized: answer(true)
@@ -237,18 +237,12 @@ enum LiveSound {
     }
 }
 
-/// Something that delivers samples, so that the microphone can be tested without one.
-protocol LiveSoundSource: AnyObject {
-    /// Calls `deliver` with new samples of one channel from now on. Returns the samples per second.
-    func start(_ deliver: @escaping (UnsafeBufferPointer<Float>) -> Void) throws -> Double
-    func stop()
-    /// Called when the device behind it is another one now, and it has to be started again.
-    var changed: (() -> Void)? { get set }
-}
 /// The input that macOS uses.
-final class LiveSoundInput: LiveSoundSource {
+final class LiveSoundInput {
+    /// Called when the device behind it is another one now, and it has to be started again.
     var changed: (() -> Void)?
     private var engine: AVAudioEngine?, observer: NSObjectProtocol?
+    /// Calls `deliver` with new samples of one channel from now on. Returns the samples per second.
     func start(_ deliver: @escaping (UnsafeBufferPointer<Float>) -> Void) throws -> Double {
         // A new engine every time, because an old one can keep the format of a device that is gone.
         let engine = AVAudioEngine(), input = engine.inputNode, format = input.outputFormat(forBus: 0)
